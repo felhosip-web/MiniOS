@@ -45,7 +45,8 @@ jobs:
             exit 0
           fi
           chmod +x tesztek/futtat.sh
-          bash tesztek/futtat.sh
+          cd tesztek
+          bash futtat.sh
 
       - name: Show build output
         if: always()
