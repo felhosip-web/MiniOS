@@ -1,0 +1,66 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+jobs:
+  build:
+    name: Build & Test MiniOS
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            gcc-multilib \
+            nasm \
+            binutils \
+            qemu-system-x86 \
+            python3 \
+            make
+
+      - name: Build OS image (make)
+        run: make
+
+      - name: Build host tool (make tool)
+        run: make tool
+
+      - name: Run test suite
+        run: |
+          if [ ! -f tesztek/futtat.sh ]; then
+            echo "::warning::tesztek/futtat.sh not found, skipping tests"
+            exit 0
+          fi
+          chmod +x tesztek/futtat.sh
+          bash tesztek/futtat.sh
+
+      - name: Show build info
+        if: always()
+        run: |
+          echo "=== Kernel ==="
+          ls -lh build/kernel.bin 2>/dev/null || echo "no kernel.bin"
+          echo "=== Disk image ==="
+          ls -lh build/disk.img 2>/dev/null || echo "no disk.img"
+          echo "=== Bootloader ==="
+          ls -lh build/boot/stage1.bin build/boot/stage2.bin 2>/dev/null || true
+
+      - name: Upload build artifacts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: minios-build
+          path: |
+            build/disk.img
+            build/kernel.bin
+            build/boot/stage1.bin
+            build/boot/stage2.bin
+            build/monfs_tool
+          if-no-files-found: ignore
