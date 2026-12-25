@@ -4,6 +4,7 @@ out/
 obj/
 *.o
 *.obj
+.buildno
 
 # ===== Bootloader / kernel binárisok =====
 *.bin
