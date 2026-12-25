@@ -1,0 +1,27 @@
+# Betoltes (stage1 -> stage2 -> kernel)
+
+    LBA 0        stage1 (boot szektor, 512 bajt, src/boot/stage1.S, GNU as)   -> 0x7C00
+    LBA 1-2      stage2 (src/boot/stage2.asm, NASM)                            -> 0x7E00
+    LBA 3...     kernel                                                        -> 0x8200
+    Betoltes:    SECTORS (Makefile) szektor a 0x7E00 cimre (stage2 + kernel)
+
+## A stage1 betolto (miert nem egyetlen BIOS-hivas)
+Egyetlen nagy olvasas tobb BIOS-szabalyt serthet: egy hivas legfeljebb 127 szektor (egyes BIOS-oknal kevesebb), CHS-nel a hivas nem
+leptheti at a savhatart, es a cel-puffer nem leptheti at a 64 KiB-os fizikai (DMA) hatart - a 0x7E00-tol indulo betoltes a 0x10000
+hatart mindig atlepne. Ezert a stage1 **darabonkent** tolt:
+
+- darabmeret: legfeljebb 32 szektor, es legfeljebb a kovetkezo 64 KiB-os hatarig; CHS-modban legfeljebb a sav vegeig
+- ha a BIOS tamogatja (merevlemez): kiterjesztett LBA-olvasas (int 13h/42h); kulonben CHS, a geometria az int 13h/08h-bol
+- darabonkent 3 probalkozas, kozben lemez-ujrainditassal; tartos hiba eseten `Lemezhiba 0x<BIOS-kod>` es megallas
+- haladasjelzes: `>` indulaskor, egy `.` darabonkent
+- a kod+adat az MBR 446. bajtja ele fer (az assembler `.org 446` vedi: 442 bajtot hasznal), igy a `telepit` altal megorzott
+  particiotabla nem serul
+
+## Ellenorzes (tesztek/boot_emu.py, QEMU nelkul)
+A tenyleges, lefordított 512 bajtos szektort egy valos modu x86-emulator futtatja szigoru BIOS-modellen: 17 betoltesi meret (1..700 szektor)
+x ~50 BIOS-beallitas (EDD / CHS, 11 lemezgeometria, floppy, 127/63/32 szektoros BIOS-korlat, tranziens hibak, particiotabla-felulirt MBR),
+a betoltott tartalmat bajtra egyezteti a lemezzel. A BIOS-modell elutasitja: korlaton feluli szektorszam, savhatar-atlepes, 64 KiB-hatar-atlepes.
+Elrontott valtozatok (nagy darab, DMA-hatar-kezeles nelkul, savhatar-kezeles nelkul, ujraprobalkozas nelkul) bukasra vannak bizonyitva.
+Fontos: ez emulator + BIOS-modell, nem valodi BIOS; a QEMU-s / valodi gepes inditas tovabbra is a te probad.
+
+Fordítas: `make` (a stage1-hez `as`+`ld`, a stage2-hoz `nasm`). SECTORS legfeljebb 900.

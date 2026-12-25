@@ -1,0 +1,45 @@
+# ===== Build kimenet =====
+build/
+out/
+obj/
+*.o
+*.obj
+
+# ===== Bootloader / kernel binárisok =====
+*.bin
+*.elf
+*.img
+*.iso
+*.raw
+*.fd
+boot.bin
+stage1.bin
+stage2.bin
+kernel.bin
+
+# ===== Szimbólumok / debug =====
+*.map
+*.sym
+*.lst
+*.d
+*.gdb
+
+# ===== Futtatás / teszt =====
+*.log
+qemu.log
+serial.out
+*.lock
+
+# ===== Editor / OS =====
+.DS_Store
+Thumbs.db
+*.swp
+*~
+.vscode/
+.idea/
+
+# ===== Egyéb =====
+*.bak
+*.tmp
+core
+EOF
