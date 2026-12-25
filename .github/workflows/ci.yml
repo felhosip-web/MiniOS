@@ -8,13 +8,15 @@ on:
   workflow_dispatch:
 
 jobs:
-  build:
+  ci:
     name: Build & Test MiniOS
     runs-on: ubuntu-latest
 
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+        with:
+          fetch-depth: 0    # git describe miatt kell (kernel verzió)
 
       - name: Install dependencies
         run: |
@@ -27,11 +29,14 @@ jobs:
             python3 \
             make
 
-      - name: Build OS image (make)
-        run: make
+      - name: Build kernel image (make all)
+        run: make all
 
-      - name: Build host tool (make tool)
+      - name: Build host tool (monfs_tool)
         run: make tool
+
+      - name: Build user apps (apps/*.c -> ELF)
+        run: make apps
 
       - name: Run test suite
         run: |
@@ -42,25 +47,31 @@ jobs:
           chmod +x tesztek/futtat.sh
           bash tesztek/futtat.sh
 
-      - name: Show build info
+      - name: Show build output
         if: always()
         run: |
-          echo "=== Kernel ==="
-          ls -lh build/kernel.bin 2>/dev/null || echo "no kernel.bin"
-          echo "=== Disk image ==="
-          ls -lh build/disk.img 2>/dev/null || echo "no disk.img"
-          echo "=== Bootloader ==="
+          echo "=== Build artifacts ==="
+          ls -lh build/disk.img 2>/dev/null || true
+          ls -lh build/kernel.bin 2>/dev/null || true
           ls -lh build/boot/stage1.bin build/boot/stage2.bin 2>/dev/null || true
+          ls -lh build/monfs_tool 2>/dev/null || true
+          ls -lh build/apps/*.elf 2>/dev/null || true
+          echo "=== Kernel size check ==="
+          if [ -f build/kernel.bin ]; then
+            echo "kernel: $(stat -c %s build/kernel.bin) bytes (max $(echo $(( (240 - 2) * 512 )) ) bytes)"
+          fi
 
-      - name: Upload build artifacts
+      - name: Upload artifacts
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: minios-build
+          name: minios-build-${{ github.sha }}
           path: |
             build/disk.img
             build/kernel.bin
             build/boot/stage1.bin
             build/boot/stage2.bin
             build/monfs_tool
+            build/apps/*.elf
           if-no-files-found: ignore
+          retention-days: 14
