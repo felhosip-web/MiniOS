@@ -1,6 +1,7 @@
 #include "kernel/exception.h"
 #include "kernel/idt.h"
 #include "kernel/io.h"
+#include "kernel/irq.h"
 #include "kernel/kit.h"
 #include "drivers/vga.h"
 #include "kernel/proc.h"
@@ -25,6 +26,7 @@ static const char *names[32] = {
 static void __attribute__((noreturn))
 panic(u32 vec, int has_err, u32 err, struct interrupt_frame *f) {
     __asm__ volatile("cli");
+    irq_kernel_state();
 
     /* Felhasznaloi program hibaja: nem a kernel hibas, csak a folyamatot lojuk ki.
        (proc_fault nem ter vissza, ha van folyamat.) */

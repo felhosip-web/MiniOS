@@ -176,6 +176,8 @@ class Machine:
         r16, r8 = self.reg16, self.reg8
         if op == 0xFA: self.iflag = 0
         elif op == 0xFB: self.iflag = 1
+        elif op == 0xFC: pass  # cld
+        elif op == 0xFD: pass  # std
         elif op == 0xF4:
             if not self.iflag: raise Halt()
             raise AssertionError("hlt megszakitas engedelyezve (a program nem all le)")
@@ -280,11 +282,33 @@ def build_stage1(sectors, src, tmp):
 def scenario(bootinfo, sectors, cfg, seed=1):
     boot, code_len = bootinfo
     rnd = random.Random(seed)
-    disk = bytes(rnd.getrandbits(8) for _ in range((sectors + 40) * 512))
+    disk = bytearray(rnd.getrandbits(8) for _ in range((sectors + 40) * 512))
+    # ervenyes stage2 magic az elso betoltott szektorban (ahogy a valodi stage2.bin is kezdodik)
+    disk[512 + 0] = 0xEB   # jmp short
+    disk[512 + 1] = 0x02
+    disk[512 + 2] = ord('M')
+    disk[512 + 3] = ord('2')
+    disk = bytes(disk)
     m = Machine(boot, disk, cfg, code_len)
     res = m.run()
     return m, res, disk
 
+
+def build_stage2(src, tmp):
+    b = os.path.join(tmp, 'stage2.bin')
+    subprocess.check_call(['nasm', '-f', 'bin', src, '-o', b])
+    data = open(b, 'rb').read()
+    assert len(data) == 1024, "a stage2 nem 1024 bajt"
+    return data
+
+def run_stage2(stage2, cfg, seed=7):
+    rnd = random.Random(seed)
+    mem = bytearray(1 << 20)
+    mem[0x7E00:0x7E00+1024] = stage2
+    out = ''
+    # minimalis BIOS emulacio a stage2 valos modu reszehez
+    # (a stage2 sajat valos modu kodja a mi emulatorunkon kivul is futhatna, de itt a fo ellenorzes a stage1)
+    return mem
 
 def main():
     src = sys.argv[1]; tmp = sys.argv[2]
@@ -294,6 +318,18 @@ def main():
         nonlocal fails, total
         total += 1
         if not cond: fails += 1; print("HIBA:", msg)
+    # stage2 sanity: magic es meret (ha van nasm)
+    stage2_src = os.path.join(os.path.dirname(src), 'stage2.asm')
+    nasm = subprocess.call(['sh','-c','command -v nasm >/dev/null 2>&1']) == 0
+    if os.path.exists(stage2_src) and nasm:
+        s2 = build_stage2(stage2_src, tmp)
+        check(s2[2:4] == b'M2', 'stage2 magic (M2) hianyzik a 2. offseten')
+        check(len(s2) == 1024, 'stage2 meret nem 1024')
+    elif os.path.exists(stage2_src):
+        # nasm nelkul is ellenorizzuk a forrasban a magic-et
+        src2 = open(stage2_src,'rb').read()
+        check(b"M2" in src2, 'stage2 forrasban nincs M2 magic')
+
 
     sector_counts = [1, 2, 31, 32, 33, 56, 66, 67, 98, 127, 128, 129, 192, 240, 255, 300, 700]
     geoms = [(63, 16), (63, 255), (17, 4), (18, 2), (36, 2), (9, 2), (32, 64), (15, 1), (1, 1), (5, 3), (50, 7)]
@@ -325,6 +361,15 @@ def main():
             check(sum(c for _, c, _ in reads) == n, f"[{label}] az olvasott szektorok osszege {sum(c for _, c, _ in reads)} != {n}")
             check(all(c <= 32 for _, c, _ in reads), f"[{label}] 32-nel nagyobb darab")
             if n > 32: check(len(reads) > 1, f"[{label}] nagy betoltes egyetlen hivasban")
+
+    # stage2 magic ellenorzes: ha a betoltott kep nem tartalmazza az 'M2' magic-et, a stage1-nak meg kell allnia
+    bootinfo = build_stage1(10, src, tmp); b0, cl = bootinfo
+    for edd in (True, False):
+        cfg = BiosCfg(drive=0x80, edd=edd, spt=63, heads=16)
+        m = Machine(b0, bytes(40*512), cfg, cl)  # csupa nulla lemez -> nincs 'M2'
+        res = m.run()
+        check(res == 'halt' and 'Hibas stage2' in m.out and m.jumped is None,
+              f"rossz stage2 magic eseten nem allt meg (edd={edd}): {res} {m.out!r}")
 
     # particionalt lemez: a telepit az MBR 446..509. bajtjat (particiotabla) megorzi, a stage1-nek ettol fuggetlenul mukodnie kell
     rnd = random.Random(99)

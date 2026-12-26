@@ -17,11 +17,20 @@ hatart mindig atlepne. Ezert a stage1 **darabonkent** tolt:
 - a kod+adat az MBR 446. bajtja ele fer (az assembler `.org 446` vedi: 442 bajtot hasznal), igy a `telepit` altal megorzott
   particiotabla nem serul
 
+## Stage2 (valos mod -> vedett mod)
+- `cld` + szegmensek + ideiglenes verem beallitasa; a BIOS `DL` (boot drive) megorzese.
+- **Bootinfo** (`0x5000`, `kernel/bootinfo.h`): magic+verzio, boot_drive, memoria-informacio, E820 tabla (max 32).
+  Stabil ABI: kesobbi EFI/64 bites boot ut is kitoltheti ugyanezt a blokkot.
+- **Memoria-felismeres**: E820 (`int 15h/E820`) eloszor; ha nincs, fallback `E801h`, majd `88h`. Fallback eseten
+  a stage2 szintetikus, E820-kompatibilis bejegyzeseket is gyart (1M alatt + 1M felett), hogy a PMM-nek egységes bemenete legyen.
+- GDT, PE bit, `jmp CODE_SEG:pm_start`, `ESP=0x90000`, majd `call 0x8200`.
+
 ## Ellenorzes (tesztek/boot_emu.py, QEMU nelkul)
 A tenyleges, lefordított 512 bajtos szektort egy valos modu x86-emulator futtatja szigoru BIOS-modellen: 17 betoltesi meret (1..700 szektor)
 x ~50 BIOS-beallitas (EDD / CHS, 11 lemezgeometria, floppy, 127/63/32 szektoros BIOS-korlat, tranziens hibak, particiotabla-felulirt MBR),
 a betoltott tartalmat bajtra egyezteti a lemezzel. A BIOS-modell elutasitja: korlaton feluli szektorszam, savhatar-atlepes, 64 KiB-hatar-atlepes.
 Elrontott valtozatok (nagy darab, DMA-hatar-kezeles nelkul, savhatar-kezeles nelkul, ujraprobalkozas nelkul) bukasra vannak bizonyitva.
+Extra: a stage2 'M2' magic-ellenorzes (rossz kepre megall) es a stage2.bin sanity (meret/magic), ha elerheto `nasm`.
 Fontos: ez emulator + BIOS-modell, nem valodi BIOS; a QEMU-s / valodi gepes inditas tovabbra is a te probad.
 
 Fordítas: `make` (a stage1-hez `as`+`ld`, a stage2-hoz `nasm`). SECTORS legfeljebb 900.

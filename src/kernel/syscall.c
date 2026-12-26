@@ -26,6 +26,7 @@ __asm__(
     "    pushl %es\n"
     "    pushl %fs\n"
     "    pushl %gs\n"
+    "    cld\n"
     "    movw $0x10, %ax\n"          /* kernel adatszegmens */
     "    movw %ax, %ds\n"
     "    movw %ax, %es\n"
@@ -78,8 +79,10 @@ static int canon_path(const char *in, char *out, u32 outsz) {
     return 0;
 }
 
+static int path_is(const char *c, const char *p) { return streq(c, p) || (startswith(c, p) && c[kstrlen(p)] == '/'); }
+
 static int path_protected(const char *c) {               /* a rendszer fajljai csak olvashatok a programoknak */
-    return startswith(c, "/boot") || startswith(c, "/bin") || startswith(c, "/etc");
+    return path_is(c, "/boot") || path_is(c, "/bin") || path_is(c, "/etc");
 }
 
 /* ---------- rendszerhivasok ---------- */
@@ -99,7 +102,9 @@ static int sys_write(struct process *p, int fd, u32 buf, u32 len) {
         if (copy_from_user(kb, &p->as, buf + total, chunk) != 0)
             return total ? (int)total : -E_FAULT;         /* a kernel sosem olvas kozvetlenul felhasznaloi cimet */
         if (e->kind == FD_CONSOLE_OUT) {
+            u32 vf = vga_begin();                         /* sor/karakter-kozi taskvaltas ellen */
             for (u32 i = 0; i < chunk; i++) vga_putc(kb[i]);
+            vga_end(vf);
             total += chunk;
         } else {
             int w = monfs_write(e->mfd, kb, chunk);
@@ -129,8 +134,10 @@ static int sys_read(struct process *p, int fd, u32 buf, u32 len) {
         while (n < len) {
             int c = keyboard_getchar_abortable(&p->killed);
             if (c < 0) return -E_INTR;                    /* leallitottak: a hivas vegen kilovodik */
-            if (c == '\b') { if (n) { n--; vga_putc('\b'); } continue; }
+            u32 vf = vga_begin();
+            if (c == '\b') { if (n) { n--; vga_putc('\b'); } vga_end(vf); continue; }
             vga_putc((char)c);
+            vga_end(vf);
             kb[n++] = (char)c;
             if (c == '\n') break;
         }
@@ -169,7 +176,8 @@ static int sys_open(struct process *p, u32 upath, u32 flags) {
 
     int mfd = monfs_open(path);
     if (mfd < 0 && (flags & O_CREAT)) {
-        if (monfs_create(path, 0) < 0) return -E_IO;
+        int cr = monfs_create(path, 0);
+        if (cr < 0) return cr;
         mfd = monfs_open(path);
     }
     if (mfd < 0) return -E_NOENT;

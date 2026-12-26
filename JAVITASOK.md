@@ -58,3 +58,24 @@
   Most a teljes celterulet (`user_range_ok`) a muvelet elott kerul ellenorzesre.
 - `sys_write`: hibas forrasnal nem keletkezik reszleges iras (fajl / konyzol).
 - `sys_open(O_CREAT)`: tele fd-tablanal nem hoz letre fajlt (elobb a hely, aztan a letrehozas).
+
+## 0.11.2 - boot-atadas, kernelverem, ring-3 beleresi allapot, konzol-szerializacio
+- **TSS.esp0** (`task.c`, `task.h`, `proc.c`): kernel szalra valtaskor nem allt vissza az indulasi veremre
+  (`0x90000`), igy a kovetkezo megszakitas az elozo (esetleg mar felszabaditott) folyamat kernelvermere tette
+  a keretet. Most a `proc_switch_hook` MINDEN valtasnal beallitja `tss.esp0`-t (`KERNEL_STACK_TOP` kernel
+  szalaknak, `stack + TASK_STACK_SIZE` folyamatoknak).
+- **Ring 3 -> kernel beleresi allapot** (`irq.h`, `exception.c`, `syscall.c`, `pit.c`, `keyboard.c`):
+  a CPU ilyenkor nem tolti ujra DS/ES/FS/GS-t, es a felhasznalo `DF` flagje is megmaradhat. Kivetel,
+  megszakitas es syscall beleresen `cld` + kernel adatszegmensek (`0x10`) betoltese; `irq_kernel_state()`
+  kozos segedfuggveny.
+- **Konzol-szerializacio** (`vga.c`, `vga.h`, `syscall.c`): `vga_begin()`/`vga_end()` megszakitas-
+  es preemptcio-tilassal vedik a `vga_putc`/`vga_clear` muveletet, illetve a `sys_write` es
+  `sys_read` (visszhang) konzol-kiirasat, igy ket folyamat kimenete nem keveredhet ossze.
+- **Vedett utvonalak** (`syscall.c`): `path_is()` konyvtarhatar-tudatosan ellenorzi `/boot`, `/bin`,
+  `/etc` elotagot (`/etcinfo` mar nem vedett, `/etc/x` tovabbra is az); teszt: `tesztek/t_syscall.c`.
+- **`monfs_create` errno** (`monfs.c`, `syscall.c`): `-E_INVAL`/`-E_NOENT`/`-E_NOMEM`/`-E_IO`
+  pontos hibakod, amit `sys_open(O_CREAT)` tovabbad; a regi `< 0` vizsgalatok valtozatlanul mukodnek.
+- **Boot-atadas** (`BOOT.md`, `bootinfo.h/.c`, `e820.h`, `pmm.c`, `stage1.S`, `stage2.asm`,
+  `tesztek/boot_emu.py`): verziozott `0x5000` bootinfo ABI (EFI/64 bites loaderhez is hasznalhato),
+  `stage1` stage2 magic ellenorzes (`M2`), `stage2` E820 -> E801 -> 88h memoria-felismeres
+  szintetikus E820 bejegyzesekkel, `PMM` biztonsagos fallback.

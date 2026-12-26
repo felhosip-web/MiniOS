@@ -25,6 +25,7 @@ struct interrupt_frame;
 
 __attribute__((interrupt))
 static void irq1_handler(struct interrupt_frame *frame) {
+    irq_kernel_state();                /* ring 3-bol jovet: DF=0 es kernel szegmensek */
     (void)frame;
     u8 sc = inb(0x60);
     if (sc == 0x1D) irq_ctrl = 1;                      /* Ctrl le */

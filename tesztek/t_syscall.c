@@ -58,6 +58,8 @@ void idt_set_gate(int v, void *h, unsigned char f) { (void)v; (void)h; (void)f; 
 /* ---- konzol ---- */
 static char con[4096]; static int conn;
 void vga_putc(char c) { if (conn < 4095) con[conn++] = c; con[conn] = 0; }
+u32 vga_begin(void) { return 0; }
+void vga_end(u32 f) { (void)f; }
 static const char *kbd_script; static int kbd_pos;
 int keyboard_getchar_abortable(volatile int *abort) { if (abort && *abort) return -1; return kbd_script[kbd_pos] ? (unsigned char)kbd_script[kbd_pos++] : -1; }
 
@@ -110,6 +112,8 @@ int main(void) {
     ustr(UB, "//boot///kernel.bin");  EXPECT(sc(SYS_OPEN, UB, O_WRITE, 0) == -E_PERM, "dupla perjel megkerules");
     ustr(UB, "/./etc/x");             EXPECT(sc(SYS_OPEN, UB, O_WRITE, 0) == -E_PERM, "'.' megkerules");
     ustr(UB, "/../../boot/x");        EXPECT(sc(SYS_OPEN, UB, O_WRITE, 0) == -E_PERM, "'..' a gyokeren tul");
+    ustr(UB, "/etcinfo");             EXPECT(sc(SYS_OPEN, UB, O_CREAT | O_WRITE, 0) >= 3, "vedett elotag csak konyvtarhataron er");
+    sc(SYS_CLOSE, 3, 0, 0);
     ustr(UB, "fajl.txt");             EXPECT(sc(SYS_OPEN, UB, 0, 0) == -E_INVAL, "relativ utvonal");
     ustr(UB, "");                     EXPECT(sc(SYS_OPEN, UB, 0, 0) == -E_INVAL, "ures utvonal");
     EXPECT(sc(SYS_OPEN, 0x1000, 0, 0) == -E_FAULT, "open kernel cimrol");

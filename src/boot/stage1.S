@@ -9,6 +9,7 @@
      - kiterjesztett (LBA, int 13h/42h) olvasas, ha a BIOS tamogatja (merevlemez); kulonben CHS,
        a geometria az int 13h/08h-bol (szektor/sav, fejek szama)
      - darabonkent 3 probalkozas, kozben lemez-ujrainditassal (int 13h/00h)
+     - betoltes utan ellenorzi a stage2 magic-et ('M2' a 0x7E02-n); hiba eseten megall
    A kod+adat az MBR 446. bajtja ele fer (utana particiotabla van, a telepit megorzi).
    A SECTORS erteket a Makefile adja: as --defsym SECTORS=...  */
 
@@ -25,6 +26,7 @@
 
 _start:
     cli
+    cld
     xor ax, ax
     mov ds, ax
     mov es, ax
@@ -161,8 +163,17 @@ ok:
     jmp next_chunk
 
 done:
+    /* a stage2 fejlecenek ellenorzese: a kep biztosan oda kerult-e */
+    mov ax, [0x7E02]
+    cmp ax, 0x324D                  /* 'M2' little-endian */
+    je jump_stage2
+    mov si, offset msg_stage2
+    call print
+    jmp halt
+
+jump_stage2:
     mov dl, [boot_drive]
-    jmp 0x0000:0x7E00               /* ugras a stage2-re (az ES-t ott allitja be) */
+    jmp 0x0000:0x7E00               /* ugras a stage2-re (az ES/DS-t ott allitja be) */
 
 fail_ah:
     mov [errcode], ah
@@ -211,6 +222,7 @@ cur_lba:    .word 0
 dest_seg:   .word 0
 chunk:      .word 0
 msg_err:    .asciz "\r\nLemezhiba 0x"
+msg_stage2: .asciz "\r\nHibas stage2"
 dap:        .byte 0x10, 0
 dap_count:  .word 0
 dap_off:    .word 0

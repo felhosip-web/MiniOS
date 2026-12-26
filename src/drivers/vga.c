@@ -2,6 +2,7 @@
 #include "kernel/io.h"
 #include "kernel/irq.h"
 #include "kernel/kit.h"
+#include "kernel/task.h"
 
 #define VGA_MEM   ((volatile u16 *)0xB8000)
 #define CRTC_ADDR 0x3D4
@@ -96,21 +97,33 @@ void vga_hw_init(void) {
     vga_hw_set_cursor_pos(0);
 }
 
+/* A sima irq_lock nem ved a preemptiv taskvaltas ellen (task_switch masik task vermere valt,
+   aflags visszaallitasakor a masik task EFLAGS-e kerul vissza), ezert a konzol kritikus
+   szakaszban a preemptciot is tiltjuk. */
+u32 vga_begin(void) {
+    task_preempt_disable();
+    return irq_lock();
+}
+void vga_end(u32 flags) {
+    irq_unlock(flags);
+    task_preempt_enable();
+}
+
 void vga_set_color(u8 c) { color = c; }
 
 void vga_clear(void) {
-    u32 f = irq_lock();
+    u32 f = vga_begin();
     for (int i = 0; i < VGA_CELLS; i++) VGA_MEM[i] = BLANK;
     cursor = 0;
     if (cur_shape != VGA_CURSOR_HIDDEN) {
         crtc_write(14, 0);
         crtc_write(15, 0);
     }
-    irq_unlock(f);
+    vga_end(f);
 }
 
 void vga_putc(char c) {
-    u32 f = irq_lock();
+    u32 f = vga_begin();
     if (c == '\n') {
         cursor = (cursor / VGA_COLS + 1) * VGA_COLS;
     } else if (c == '\r') {
@@ -135,7 +148,7 @@ void vga_putc(char c) {
         crtc_write(14, (u8)((cursor >> 8) & 0xFF));
         crtc_write(15, (u8)(cursor & 0xFF));
     }
-    irq_unlock(f);
+    vga_end(f);
 }
 
 void vga_print(const char *s) { while (*s) vga_putc(*s++); }

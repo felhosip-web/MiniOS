@@ -2,6 +2,7 @@
 #define TASK_H
 #include "kernel/types.h"
 
+#define KERNEL_STACK_TOP 0x90000u     /* az indulasi (kernel) verem teteje */
 #define MAX_TASKS       16
 #define TASK_STACK_SIZE 8192
 
@@ -23,6 +24,8 @@ void task_dump(void);
 void task_info(u32 pid);
 void task_wait(struct waitq *q);
 int  task_wake(struct waitq *q);
+void task_preempt_disable(void);      /* megszakitas + preemptcio tiltasa kritikus szakaszhoz */
+void task_preempt_enable(void);
 void task_set_preempt(int on);
 int  task_get_preempt(void);
 u32  task_forced_switches(void);

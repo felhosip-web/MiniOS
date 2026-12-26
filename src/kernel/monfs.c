@@ -4,6 +4,7 @@
 #include "kernel/irq.h"
 #include "kernel/kit.h"
 #include "kernel/bootlog.h"
+#include "kernel/abi.h"
 #include "lib/kprintf.h"
 #include "lib/kstring.h"
 
@@ -719,22 +720,26 @@ int monfs_fsck(void) {
     return 0;
 }
 
+/* Negativ errno-kkal ter vissza hibanal (-1 is negativ, igy a regi '< 0' vizsgalatok
+   valtozatlanul mukodnek), hogy a syscall rtemes hibakodot adhasson tovabb. */
 int monfs_create(const char *path, u16 mode) {
-    if (!mounted || !path) return -1;
+    if (!mounted || !path) return -E_INVAL;
     u16 typ = mode ? mode : MONFS_TYPE_FILE;
 
     u32 f = irq_lock();
     u32 parent = 0, existing = 0;
     char name[MONFS_NAME_MAX + 1];
-    if (resolve_path(path, &parent, &existing, 0, name) != 0 || !name[0] || existing != 0) {
+    if (resolve_path(path, &parent, &existing, 0, name) != 0) {
         irq_unlock(f);
-        return -1;
+        return -E_NOENT;
     }
+    if (!name[0]) { irq_unlock(f); return -E_INVAL; }
+    if (existing != 0) { irq_unlock(f); return -E_IO; }
 
     monfs_journal_begin();
 
     u32 ino = inode_alloc(typ);
-    if (!ino) goto fail;
+    if (!ino) { monfs_journal_abort(); irq_unlock(f); return -E_NOMEM; }
 
     if (typ == MONFS_TYPE_DIR) {
         if (dir_add_entry_in(ino, ".", ino, MONFS_TYPE_DIR) != 0 ||
@@ -743,14 +748,14 @@ int monfs_create(const char *path, u16 mode) {
     }
     if (dir_add_entry_in(parent, name, ino, (u8)typ) != 0) goto fail;
 
-    if (monfs_journal_commit() != 0) { irq_unlock(f); return -1; }
+    if (monfs_journal_commit() != 0) { irq_unlock(f); return -E_IO; }
     irq_unlock(f);
     return (int)ino;
 
 fail:
     monfs_journal_abort();               /* semmi sem keruelt a lemezre */
     irq_unlock(f);
-    return -1;
+    return -E_IO;
 }
 
 int monfs_mkdir(const char *path) {

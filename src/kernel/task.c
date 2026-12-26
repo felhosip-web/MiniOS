@@ -32,6 +32,7 @@ static u32 next_pid = 1;
 static int preempt_on = 0;
 static u32 slice_left = TIMESLICE_TICKS;
 static u32 forced_switches = 0;
+static u32 preempt_disabled = 0;
 static void (*switch_hook)(void *owner, u32 kstack_top) = 0;   /* CR3 + TSS.esp0 valtas */
 
 void task_switch(u32 *old_esp, u32 new_esp);
@@ -151,7 +152,7 @@ static int schedule(void) {
     slice_left = TIMESLICE_TICKS;
     current = next;
     if (switch_hook)                                   /* uj cimter (CR3) es kernel verem (TSS.esp0) */
-        switch_hook(nw->owner, nw->stack ? (u32)nw->stack + TASK_STACK_SIZE : 0);
+        switch_hook(nw->owner, nw->stack ? (u32)nw->stack + TASK_STACK_SIZE : KERNEL_STACK_TOP);
     task_switch(&old->esp, nw->esp);
     return 1;
 }
@@ -164,7 +165,7 @@ int task_yield(void) {
 }
 
 void task_preempt(void) {
-    if (!preempt_on) return;
+    if (!preempt_on || preempt_disabled) return;
     if (slice_left > 1) { slice_left--; return; }
     slice_left = TIMESLICE_TICKS;
     if (schedule()) forced_switches++;
@@ -260,7 +261,7 @@ void task_info(u32 pid) {
     u32 sp;
     if (idx == current) __asm__ volatile("mov %%esp, %0" : "=r"(sp));
     else                sp = t->esp;
-    u32 top = t->stack ? (u32)t->stack + TASK_STACK_SIZE : 0x90000;
+    u32 top = t->stack ? (u32)t->stack + TASK_STACK_SIZE : KERNEL_STACK_TOP;
 
     kprintf("Folyamat-info:\n");
     kprintf("  PID:       %u%s\n", t->pid, idx == current ? "  (az aktualis folyamat)" : "");
@@ -299,6 +300,9 @@ int task_poke(u32 pid) {
     irq_unlock(fl);
     return r;
 }
+
+void task_preempt_disable(void) { preempt_disabled++; }
+void task_preempt_enable(void)  { if (preempt_disabled) preempt_disabled--; }
 
 void task_set_preempt(int on)   { preempt_on = on; slice_left = TIMESLICE_TICKS; }
 int  task_get_preempt(void)     { return preempt_on; }

@@ -48,12 +48,14 @@ static inline void load_kernel_segments(void) {
 /* ---------- utemezo-horog: cimter (CR3) es kernel verem (TSS.esp0) valtasa ---------- */
 static void proc_switch_hook(void *owner, u32 kstack_top) {
     struct process *p = owner;
-    if (p && p->state == P_RUNNING && p->as.pd) {
+    /* A TSS.esp0-t MINDEN valtasnal be kell allitani: kernel szalra valtaskor is,
+       kulonben a kovetkezo megszakitas az elozo folyamat (esetleg mar felszabaditott)
+       kernelvermere tenne keretet. */
+    tss_set_kernel_stack(kstack_top);
+    if (p && p->state == P_RUNNING && p->as.pd)
         as_switch(&p->as);
-        tss_set_kernel_stack(kstack_top);
-    } else {
+    else
         as_switch_kernel();                               /* kernel szalak: a kernel lapkonyvtara */
-    }
 }
 
 static void proc_init(void) { task_set_switch_hook(proc_switch_hook); }

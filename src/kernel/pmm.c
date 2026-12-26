@@ -1,6 +1,6 @@
 #include "kernel/pmm.h"
 #include "kernel/mem.h"
-#include "kernel/e820.h"
+#include "kernel/bootinfo.h"
 #include "kernel/irq.h"
 #include "kernel/kit.h"
 #include "lib/kprintf.h"
@@ -22,30 +22,61 @@ static inline void set_used(u32 f) { bitmap[f >> 5] |=  (1u << (f & 31)); }
 static inline void set_free(u32 f) { bitmap[f >> 5] &= ~(1u << (f & 31)); }
 static inline int  is_used(u32 f)  { return bitmap[f >> 5] & (1u << (f & 31)); }
 
+static void pmm_mark_usable(u64 base, u64 end) {
+    if (base >= 0x40000000ULL) return;      /* 1 GB folott: a felhasznaloi cimter hatara */
+    if (end > 0x40000000ULL) end = 0x40000000ULL;
+    if (end <= base) return;
+    u32 first = (u32)((base + 0xFFF) >> 12);
+    u32 last  = (u32)(end >> 12);
+    for (u32 f = first; f < last && f < MAX_FRAMES; f++) {
+        if (is_used(f)) { set_free(f); total_frames++; free_frames++; }
+    }
+    if (last > max_frame) max_frame = last;
+}
+
 void pmm_init(void) {
     for (u32 i = 0; i < WORDS; i++) bitmap[i] = 0xFFFFFFFF;
     total_frames = free_frames = 0;
+    max_frame = 0;
+    hint = 0;
 
-    for (u32 i = 0; i < E820_COUNT; i++) {
-        struct e820_entry *e = &E820_TAB[i];
-        if (e->type != 1) continue;
-        u64 base = ((u64)e->base_hi << 32) | e->base_lo;
-        u64 end  = base + (((u64)e->len_hi << 32) | e->len_lo);
-        if (base >= 0x40000000ULL) continue;      /* 1 GB folott: a felhasznaloi cimter kezdete */
-        if (end > 0x40000000ULL) end = 0x40000000ULL;
-        u32 first = (u32)((base + 0xFFF) >> 12);
-        u32 last  = (u32)(end >> 12);
-        for (u32 f = first; f < last; f++) {
-            if (is_used(f)) { set_free(f); total_frames++; free_frames++; }
+    struct bootinfo *bi = bootinfo_get();
+    int used_e820 = 0;
+
+    if (bootinfo_valid(bi) && (bi->flags & BOOTINFO_FLAG_E820) && bi->e820_count > 0) {
+        u32 n = bi->e820_count;
+        if (n > BOOTINFO_MAX_E820) n = BOOTINFO_MAX_E820;
+        for (u32 i = 0; i < n; i++) {
+            struct e820_entry *e = &bootinfo_e820()[i];
+            if (e->type != 1) continue;
+            u64 base = ((u64)e->base_hi << 32) | e->base_lo;
+            u64 end  = base + (((u64)e->len_hi << 32) | e->len_lo);
+            pmm_mark_usable(base, end);
+            used_e820 = 1;
         }
-        if (last > max_frame) max_frame = last;
+    }
+
+    /* Vegso fallback: ha nincs hasznalhato E820, epitunk egy minimalis, biztonsagos terkepet. */
+    if (!used_e820) {
+        u32 low_kb = 640;
+        u32 high_kb = 0;
+        if (bootinfo_valid(bi)) {
+            if (bi->mem_low_kb > 0 && bi->mem_low_kb <= 640) low_kb = bi->mem_low_kb;
+            high_kb = bi->mem_high_kb;
+        }
+        kprintf("[pmm] FIGYELEM: nincs E820, fallback memoria-terkep (low=%u KB, high=%u KB)\n", low_kb, high_kb);
+        pmm_mark_usable(0, (u64)low_kb * 1024ULL);
+        if (high_kb > 0)
+            pmm_mark_usable(0x00100000ULL, 0x00100000ULL + (u64)high_kb * 1024ULL);
+        else
+            pmm_mark_usable(0x00100000ULL, 0x01000000ULL); /* legfeljebb 16MB biztos minimum */
     }
 
     u32 res_end = HEAP_START + HEAP_SIZE;
     if ((u32)kernel_end > res_end) res_end = (u32)kernel_end;
     reserved_end_frame = (res_end + 0xFFF) >> 12;
-    for (u32 f = 0; f < reserved_end_frame; f++) {
-        if (!is_used(f)) { set_used(f); free_frames--; }
+    for (u32 f = 0; f < reserved_end_frame && f < MAX_FRAMES; f++) {
+        if (!is_used(f)) { set_used(f); if (free_frames) free_frames--; }
     }
     init_free = free_frames;
 }
@@ -95,7 +126,12 @@ u32 pmm_free_count(void) { return free_frames; }
 u32 pmm_max_frame(void)  { return max_frame; }
 
 void pmm_info(void) {
+    struct bootinfo *bi = bootinfo_get();
     kprintf("Fizikai memoria (PMM, 4 KB lapkeretek):\n");
+    if (bootinfo_valid(bi))
+        kprintf("  forras: %s%s\n",
+                (bi->flags & BOOTINFO_FLAG_E820) ? "E820" : "fallback",
+                (bi->flags & BOOTINFO_FLAG_MEMFALLBACK) ? "+E801/88h" : "");
     kprintf("  RAM osszesen: %u keret (%u MB)\n", total_frames, total_frames / 256);
     kprintf("  kernel/heap:  %u keret (fenntartott)\n", total_frames - init_free);
     kprintf("  foglalt:      %u keret (%u KB)\n",

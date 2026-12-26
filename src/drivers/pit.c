@@ -14,6 +14,7 @@ struct interrupt_frame { u32 eip, cs, eflags; };
 
 __attribute__((interrupt))
 static void irq0_handler(struct interrupt_frame *frame) {
+    irq_kernel_state();                /* ring 3-bol jovet: DF=0 es kernel szegmensek */
     ticks++;
     pic_eoi(0);
     proc_tick(frame->cs);              /* felhasznaloi modban futo, leallitando folyamat kilovese */
