@@ -1,6 +1,7 @@
 #include "kernel/kit.h"
 #include "kernel/monfs.h"
 #include "kernel/monfsck.h"
+#include "lib/kerrno.h"
 #include "lib/kprintf.h"
 #include "lib/kstring.h"
 
@@ -54,13 +55,13 @@ static void cmd_ir(const char *arg) {
 
     monfs_create(path, MONFS_TYPE_FILE);
     int fd = monfs_open(path);
-    if (fd < 0) { kprintf("Megnyitasi hiba: %s\n", path); return; }
+    if (fd < 0) { kprintf("Megnyitasi hiba: %s (%s)\n", path, errno_text(fd)); return; }
 
     u32 len = 0;
     while (arg[len]) len++;
     int w = monfs_write(fd, arg, len);
     monfs_close(fd);
-    if (w < 0) kprintf("Iras hiba: %s\n", path);
+    if (w < 0) kprintf("Iras hiba: %s (%s)\n", path, errno_text(w));
     else kprintf("Kiirva: %d bajt (%s)\n", w, path);
 }
 COMMAND("ir|write", "<utvonal> <szoveg>", "Fajl letrehozasa es irasa", cmd_ir);
@@ -68,12 +69,12 @@ COMMAND("ir|write", "<utvonal> <szoveg>", "Fajl letrehozasa es irasa", cmd_ir);
 static void cmd_olvas(const char *arg) {
     if (!*arg) { kprintf("Hasznalat: olvas <utvonal>\n"); return; }
     int fd = monfs_open(arg);
-    if (fd < 0) { kprintf("Nincs ilyen fajl: %s\n", arg); return; }
+    if (fd < 0) { kprintf("Nem olvashato: %s (%s)\n", arg, errno_text(fd)); return; }
 
     char buf[256];
     int r = monfs_read(fd, buf, sizeof(buf) - 1);
     monfs_close(fd);
-    if (r < 0) { kprintf("Olvasasi hiba: %s\n", arg); return; }
+    if (r < 0) { kprintf("Olvasasi hiba: %s (%s)\n", arg, errno_text(r)); return; }
     buf[r] = 0;
     kprintf("%s\n", buf);
 }

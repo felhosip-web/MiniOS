@@ -4,7 +4,9 @@
 #include "kernel/elf.h"
 #include "kernel/shell.h"
 #include "kernel/monfs.h"
-#include "lib/kstring.h"
+#include "drivers/vga.h"
+#include "kernel/panic.h"
+#include "lib/kerrno.h"
 #include "lib/kprintf.h"
 
 /* "program arg1 arg2" -> argv (a sor helyben darabolodik) */
@@ -19,16 +21,6 @@ static int split_args(char *line, char **argv, int max) {
     return argc;
 }
 
-static const char *err_text(int e) {
-    switch (-e) {
-    case E_NOENT: return "nincs ilyen program (kereses: /bin, /app, / vagy teljes utvonal)";
-    case E_NOMEM: return "nincs eleg memoria / tul sok folyamat / tul nagy program";
-    case E_INVAL: return "ervenytelen program";
-    case E_NAMETOOLONG: return "tul hosszu utvonal";
-    default:      return "hiba";
-    }
-}
-
 static void futtat(const char *arg, int fg) {
     char line[96];
     u32 n = 0;
@@ -41,17 +33,26 @@ static void futtat(const char *arg, int fg) {
 
     int pid = proc_spawn_path(argv[0], argc, argv, fg);
     if (pid < 0) {
-        kprintf("Nem indithato: %s (%s, kod %d)\n", argv[0], err_text(pid), pid);
-        if (elf_error()[0]) kprintf("  ok: %s\n", elf_error());
+        kprintf("Nem indithato: %s (%s, kod %d)\n", argv[0], errno_text(pid), pid);
+        if (elf_error()[0]) kprintf("  Reszlet: %s\n", elf_error());
         return;
     }
     if (!fg) { kprintf("Hatterben elindult: %s (PID %d)\n", argv[0], pid); return; }
 
     struct proc_exit ex;
     proc_wait((u32)pid, &ex);                             /* a shell alszik, amig a folyamat kilep */
-    if (ex.reason == EXIT_FAULT)       kprintf("[PID %d] hiba miatt leallt (kod %d)\n", pid, ex.code);
-    else if (ex.reason == EXIT_KILLED) kprintf("[PID %d] leallitva (Ctrl+C / kill)\n", pid);
-    else                               kprintf("[PID %d] kilepett (kod %d)\n", pid, ex.code);
+    if (ex.reason == EXIT_FAULT) {
+        vga_set_color(vga_attr(VGA_YELLOW, VGA_BLACK));
+        kprintf("[PID %d] %s hibaja: %s", pid, argv[0],
+                panic_fault_short(ex.vec, ex.addr));
+        vga_set_color(vga_attr(VGA_WHITE, VGA_BLACK));
+        kprintf(" (kod %d)\n", ex.code);
+        kprintf("  A kernel rendben van; a 'futtat' paranccsal ujraprobalhatod.\n");
+    } else if (ex.reason == EXIT_KILLED) {
+        kprintf("[PID %d] leallitva (Ctrl+C / kill)\n", pid);
+    } else {
+        kprintf("[PID %d] kilepett (kod %d)\n", pid, ex.code);
+    }
 }
 
 static void cmd_futtat(const char *arg) { futtat(arg, 1); }

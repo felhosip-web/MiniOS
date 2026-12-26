@@ -7,6 +7,7 @@
 #include "kernel/progs.h"
 #include "kernel/loader.h"
 #include "kernel/gdt_tss.h"
+#include "kernel/panic.h"
 #include "lib/kprintf.h"
 #include "lib/kstring.h"
 
@@ -241,31 +242,12 @@ void proc_exit_current(int code, int reason) {
     task_exit();                                          /* a kernel verem a reap()-nel szabadul fel */
 }
 
-static const char *vec_name(u32 v) {
-    switch (v) {
-    case 0:  return "osztas nullaval (#DE)";
-    case 1:  return "debug (#DB)";
-    case 3:  return "torespont (#BP)";
-    case 4:  return "tulcsordulas (#OF)";
-    case 6:  return "ervenytelen utasitas (#UD)";
-    case 8:  return "dupla hiba (#DF)";
-    case 13: return "vedelmi hiba (#GP): nem engedelyezett utasitas / kapu";
-    case 14: return "laphiba (#PF)";
-    case 16: return "lebegopontos hiba (#MF)";
-    case 17: return "igazitasi hiba (#AC)";
-    default: return "CPU kivetel";
-    }
-}
-
-void proc_fault(u32 vec, u32 err, u32 eip, u32 cr2) {
+void proc_fault(u32 vec, int has_err, u32 err, u32 eip, u32 cr2) {
     struct process *p = proc_current();
     if (!p) return;                                       /* kernel szal hibaja: marad a kernel panic */
     p->ex.vec = vec; p->ex.eip = eip; p->ex.addr = cr2;
-    kprintf("\n[folyamat PID %u (%s)] HIBA: %s, EIP=0x%08X", p->pid, p->name, vec_name(vec), eip);
-    if (vec == 14)
-        kprintf(", cim=0x%08X (%s%s)", cr2, (err & 1) ? "jogosultsagi serules" : "nincs lekepezve",
-                (err & 2) ? ", iras" : ", olvasas");
-    kprintf("\nA folyamat leallitva, a kernel fut tovabb.\n");
+    kprintf("\n");
+    panic_print_fault(p->name, p->pid, vec, has_err, err, eip, cr2);
     proc_exit_current(128 + (int)vec, EXIT_FAULT);
 }
 
@@ -321,8 +303,12 @@ void proc_dump(void) {
             kprintf("  %-4u %-12s %-9s %-6u%s\n", p->pid, p->name, "fut", p->as.pages,
                     p->pid == fg_pid ? "  (elopter)" : "");
         } else {
-            kprintf("  %-4u %-12s %-9s %-6u kod %d%s\n", p->pid, p->name, "zombi", p->as.pages, p->ex.code,
-                    p->ex.reason == EXIT_FAULT ? " (hiba)" : p->ex.reason == EXIT_KILLED ? " (leallitva)" : "");
+            kprintf("  %-4u %-12s %-9s %-6u kod %d", p->pid, p->name, "zombi", p->as.pages, p->ex.code);
+            if (p->ex.reason == EXIT_FAULT)
+                kprintf(" (%s)", panic_fault_short(p->ex.vec, p->ex.addr));
+            else if (p->ex.reason == EXIT_KILLED)
+                kprintf(" (leallitva)");
+            kprintf("\n");
         }
     }
     if (!n) kprintf("  (nincs futo folyamat)\n");

@@ -39,7 +39,7 @@ void proc_sigint(void);                                   /* Ctrl+C: az elopteri
 struct process *proc_current(void);
 int  proc_is_foreground(const struct process *p);
 void proc_tick(u32 cs);                                   /* az IRQ0-bol: a leallitando folyamat kilovese */
-void proc_fault(u32 vec, u32 err, u32 eip, u32 cr2);      /* kivetelkezelobol; ha van folyamat, nem ter vissza */
+void proc_fault(u32 vec, int has_err, u32 err, u32 eip, u32 cr2); /* kivetelkezelobol; ha van folyamat, nem ter vissza */
 void proc_exit_current(int code, int reason) __attribute__((noreturn));
 int  proc_brk(struct process *p, u32 want, u32 *out);
 int  proc_fd_alloc(struct process *p, u8 kind, u8 writable, int mfd);   /* fd >= 3 vagy -E_MFILE */

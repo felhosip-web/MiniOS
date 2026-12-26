@@ -79,3 +79,23 @@
   `tesztek/boot_emu.py`): verziozott `0x5000` bootinfo ABI (EFI/64 bites loaderhez is hasznalhato),
   `stage1` stage2 magic ellenorzes (`M2`), `stage2` E820 -> E801 -> 88h memoria-felismeres
   szintetikus E820 bejegyzesekkel, `PMM` biztonsagos fallback.
+
+## 0.11.3 - felhasznalobarát panik- es hiba-kepernyo
+- **Kozponti panic-modul** (`panic.h`, `panic.c`): `kernel_panic()` szoftveres fatalis hibakhoz,
+  `exception_panic()` CPU-kivetelekhez. A panik nem all vissza es nem indit ujra egyetlen
+  veletlen billentyure: szines, keretes, kozerheto magyar kepernyo magyarazza a tortenest
+  ("Mi tortent?", "Ok:", "Teendo:", reszletek fejlesztoknek), es explicit `[R]` ujrainditast
+  vagy `[S]` leallitast var. Minden szoveg ASCII (a VGA betutipus nem kezel UTF-8-at).
+- **Kivetel-feloldas** (`exception.c`, `panic.c`): a 32 CPU-kivetel emberi nevet es okot kap
+  (#PF: NULL mutato / nincs lekepezve / jogosulatlan lap, iras/olvasas, CR2; #GP: szelektor-index
+  es tabla; #DE, #UD, #DF, #SS, ...). Az uptime, verzio es az aktiv folyamat is lathato.
+- **Programhiba, nem panik** (`proc.c`, `panic.c`, `cmd_folyamat.c`): ring 3 hibaja `[WARN]`
+  sorral, kozerheto okkal, hibas cimmel es EIP-vel jelenik meg; a `futtat` a kilepesi kod
+  helyett rovid okot es ujraprobalasi tippet ad, a `folyamatok` zombi-sorai is okot mutatnak.
+- **Hibakod-szovegek** (`lib/kerrno.h/.c`): a syscall ABI negativ kodjaihoz kozos magyar
+  magyarazat (`cmd_folyamat.c`, `cmd_fs.c` hasznalja); `elf.c` reszletes uzenetei tovabbra is
+  megjelennek.
+- **Konzisztens boot-figyelmeztetesek** (`bootinfo.c`, `pmm.c`): `bootlog_warn` `[WARN]` badge
+  es idobelyeg a regi bootinfo / hianyzo E820 esetekre.
+- **Tesztelheto panik** (`cmd_teszt.c`): `osszeomlas <div0|ud|gp|pf|panik>` elobb jelzi,
+  melyik panik-kepernyot probalja ki; a `panik` kozvetlenul a szoftveres panik-utat mutatja.

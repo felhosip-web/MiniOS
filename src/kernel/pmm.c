@@ -1,6 +1,7 @@
 #include "kernel/pmm.h"
 #include "kernel/mem.h"
 #include "kernel/bootinfo.h"
+#include "kernel/bootlog.h"
 #include "kernel/irq.h"
 #include "kernel/kit.h"
 #include "lib/kprintf.h"
@@ -64,7 +65,8 @@ void pmm_init(void) {
             if (bi->mem_low_kb > 0 && bi->mem_low_kb <= 640) low_kb = bi->mem_low_kb;
             high_kb = bi->mem_high_kb;
         }
-        kprintf("[pmm] FIGYELEM: nincs E820, fallback memoria-terkep (low=%u KB, high=%u KB)\n", low_kb, high_kb);
+        bootlog_warn("pmm", "nincs E820 memoria-terkep, biztonsagos fallback hasznalata "
+                            "(low=%u KB, high=%u KB)", low_kb, high_kb);
         pmm_mark_usable(0, (u64)low_kb * 1024ULL);
         if (high_kb > 0)
             pmm_mark_usable(0x00100000ULL, 0x00100000ULL + (u64)high_kb * 1024ULL);

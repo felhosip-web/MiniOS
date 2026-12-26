@@ -20,7 +20,7 @@ Hibateszt: `futtat hiba <nullptr|kernel|kernelirasa|cli|hlt|div0|int|verem|kod|h
 | Kulon kernel- es felhasznaloi verem | felhasznaloi: 16 KB, alatta lekepezetlen vedolap; kernel: a folyamat feladatanak sajat 8 KB-os vermet a TSS.esp0 adja, minden feladatvaltasnal (`task.c` horog -> `proc_switch_hook`) |
 | Felhasznaloi cimek ellenorzese | `uaccess.c`: a kernel sosem dereferal felhasznaloi pointert; a folyamat lapkonyvtaran at ellenorzi (jelen van, USER, irashoz W, tartomany, tulcsordulas), elobb az egesz tartomanyt, aztan masol |
 | Biztonsagos rendszerhivasok (minden felhasznaloi pointer ellenorzese **minden mellekhatas elott**) | `syscall.c`: per-folyamat fd-tabla, hosszkorlatok, negativ hibakodok, utvonal-kanonizalas a vedelem elott (`/bin`, `/boot`, `/etc` csak olvashato), a konzol-olvasas csak az elopternek |
-| Hibas program elkulonitett kezelese | ring 3-bol jovo kivetel nem kernel panic: a folyamat kilovese, a cimter felszabaditasa, a kernel fut tovabb; Ctrl+C / `leallit` a futo ciklust is kilovi |
+| Hibas program elkulonitett kezelese | ring 3-bol jovo kivetel nem kernel panic: baratsagos `[WARN]` magyarazat (ok, hibas cim, EIP), a folyamat kilovese, a cimter felszabaditasa, a kernel fut tovabb; Ctrl+C / `leallit` a futo ciklust is kilovi |
 | Folyamatok taskonkenti futtathatosaga | minden folyamat egy `task_create_owned` feladat: preemptiv, alszik, varakozasi sorokon var, tobb folyamat egyszerre fut |
 
 ## Rendszerhivasok (int 0x80; EAX = szam, EBX/ECX/EDX/ESI/EDI = argumentumok; eredmeny EAX, negativ = -hibakod)
