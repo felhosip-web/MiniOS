@@ -133,3 +133,13 @@
 - **Ellenorzes**: `t_monfs`, `t_crash` (357 osszeomlasi pont), `t_syscall`, `t_fsck`
   (273 ellenorzes), `monfs_tool` mkfs/put/get/fsck, valamint negativ errno es ket
   checksum-formatu superblock kompatibilitasi proba: mind rendben.
+
+## 0.11.5 - stage1 meret (CI: `.org 446` hiba)
+- `src/boot/stage1.S` kód+adat része 474 bajtra nőtt, túllépte az MBR 446 bajtos
+  határát, ezért a `make all` `.org backwards` assembler-hibával leállt.
+- Az EDD DAP struktúra most közvetlenül a `chunk`, `dest_seg` és `cur_lba`
+  változókra esik (16 bajt, nincs 6 szektorolási `mov` másolás), az EDD-jelző
+  a BP regiszterben él, a felesleges `xor di,di` és a hosszú hibaüzenetek
+  rövidültek → 433 bajt (13 bajt tartalék a partíciótábla előtt).
+- Ellenőrzés: `as --32 --defsym SECTORS=240` + `.text` kibontása = pontosan 512 bajt,
+  `0xAA55` a 510. bajton; `nasm -f bin -DSECTORS=240 src/boot/stage2.asm` = 1024 bajt.

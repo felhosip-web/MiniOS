@@ -54,14 +54,14 @@ _start:
     jne use_chs
     test cl, 1
     jz use_chs
-    mov byte ptr [use_edd], 1
+    mov bp, 1
     jmp next_chunk
 
 use_chs:                            /* geometria: CL(0-5) = szektor/sav, DH = utolso fej */
     mov dl, [boot_drive]
     mov ah, 0x08
-    xor di, di
     int 0x13
+    xor bp, bp                      /* BP = EDD-flag (0: CHS, 1: LBA); BIOS utan is biztos 0 */
     jc fail_ah
     and cl, 0x3F
     xor ch, ch
@@ -89,7 +89,7 @@ next_chunk:
     cmp ax, cx
     jbe 2f
     mov ax, cx
-2:  cmp byte ptr [use_edd], 0
+2:  test bp, bp
     jne 3f
     /* CHS: legfeljebb a sav vegeig (spt - lba % spt) */
     push ax
@@ -107,14 +107,10 @@ next_chunk:
 
 retry:
     mov dl, [boot_drive]
-    cmp byte ptr [use_edd], 0
+    test bp, bp
     je chs_read
-    mov ax, [chunk]                 /* DAP kitoltese */
-    mov [dap_count], ax
-    mov ax, [dest_seg]
-    mov [dap_seg], ax
-    mov ax, [cur_lba]
-    mov [dap_lba], ax
+    /* A DAP mezoi kozvetlenul a chunk / dest_seg / cur_lba valtozokra esnek (lasd lent),
+       ezert nincs szukseg masolasra. */
     mov si, offset dap
     mov ah, 0x42
     int 0x13
@@ -212,22 +208,22 @@ print:
 1:  ret
 
 boot_drive: .byte 0
-use_edd:    .byte 0
 tries:      .byte 0
 errcode:    .byte 0
 spt:        .word 0
 heads:      .word 0
 rem:        .word 0
-cur_lba:    .word 0
-dest_seg:   .word 0
-chunk:      .word 0
-msg_err:    .asciz "\r\nLemezhiba 0x"
-msg_stage2: .asciz "\r\nHibas stage2"
-dap:        .byte 0x10, 0
-dap_count:  .word 0
-dap_off:    .word 0
-dap_seg:    .word 0
-dap_lba:    .long 0, 0
+
+/* EDD DAP (16 bajt): a darabszam, a cel-szegmens es a 64 bites LBA kozvetlenul
+   a CHS-utvonal altal is hasznalt valtozok, igy az int 13h/42h nem igényel masolast. */
+dap:        .byte 0x10, 0           /* DAP merete, fenntartott */
+chunk:      .word 0                 /* +2: szektorszam */
+dap_off:    .word 0                 /* +4: cel-eltolas = 0 */
+dest_seg:   .word 0                 /* +6: cel-szegmens */
+cur_lba:    .long 0, 0              /* +8: 64 bites LBA (felső szó mindig 0) */
+
+msg_err:    .asciz "\r\nHiba 0x"
+msg_stage2: .asciz "\r\nM2 hiba"
 
     /* A boot-kod terulete az MBR 446. bajtjaig tart: utana a particiotabla van (a telepit megorzi).
        A .org hibaval all le, ha a kod+adat tulnyulna ezen ("attempt to move .org backwards"). */
