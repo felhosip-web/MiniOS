@@ -42,11 +42,12 @@ static u32   jrnl_write_off = 0;
 static u8    jrnl_blk_buf[MONFS_BLOCK_SIZE];
 static u8    jrnl_rec_buf[MONFS_BLOCK_SIZE];
 
+/* A checksum mezot (56..59) kihagyjuk, minden mas byteszamlal vedett (60..63 is). */
 static u32 sb_checksum(const struct monfs_superblock *s) {
     const u8 *p = (const u8 *)s;
     u32 sum = 0x12345678u;
-    for (u32 i = 0; i < 60; i++) sum = (sum * 131u) ^ p[i];
-    for (u32 i = 64; i < MONFS_BLOCK_SIZE; i++) sum = (sum * 131u) ^ p[i];
+    for (u32 i = 0; i < 56; i++) sum = (sum * 131u) ^ p[i];
+    for (u32 i = 60; i < MONFS_BLOCK_SIZE; i++) sum = (sum * 131u) ^ p[i];
     return sum;
 }
 
@@ -169,6 +170,7 @@ void monfs_journal_abort(void) {
     jrnl_active = 0;                  /* a RAM-beli valtoztatasok eldobasa: a lemez erintetlen */
     tx_count = 0;
     tx_overflow = 0;
+    if (mounted) sb.state = MONFS_STATE_CLEAN;
 }
 
 /* Egy teljes metaadat-blokk kepet kuldi a tranzakcioba (a tipus csak tajekoztato). */
@@ -192,6 +194,7 @@ int monfs_journal_commit(void) {
     }
 
     /* 1. naplo: rekordok + COMMIT. Ha ez barhol elbukik, a lemez erintetlen -> visszagorditas. */
+    sb.state = MONFS_STATE_DIRTY;     /* a tranzakcio folyamatban: fsinfo is ezt mutatja hiba eseten */
     u32 seq = jrnl_cur_seq;
     u32 off = 0;
     struct monfs_jheader hdr;
@@ -225,8 +228,10 @@ int monfs_journal_commit(void) {
     tx_count = 0;
     if (ok) {
         sb.sequence = seq;
+        sb.state = MONFS_STATE_CLEAN;
         return sb_write_flush();
     }
+    /* A checkpoint nem sikerult teljesen: a visszajatszas fejezi be, vagy PISZKOS marad. */
     return (monfs_journal_replay() >= 0) ? 0 : -1;
 }
 
@@ -494,41 +499,44 @@ static u32 dir_lookup_in(u32 dir_ino, const char *name, u8 *out_type) {
 
 static int dir_add_entry_in(u32 dir_ino, const char *name, u32 child_ino, u8 type) {
     struct monfs_inode dir;
-    if (read_inode(dir_ino, &dir) != 0 || dir.mode != MONFS_TYPE_DIR) return -1;
+    if (read_inode(dir_ino, &dir) != 0 || dir.mode != MONFS_TYPE_DIR) return -E_IO;
 
     u32 nlen = 0;
     while (name[nlen]) nlen++;
-    if (nlen == 0 || nlen > MONFS_NAME_MAX) return -1;
+    if (nlen == 0 || nlen > MONFS_NAME_MAX) return -E_INVAL;
 
     u32 num_blks = (dir.size + MONFS_BLOCK_SIZE - 1u) / MONFS_BLOCK_SIZE;
     for (u32 bi = 0; bi < num_blks; bi++) {
         u32 dblk = dir_get_block(dir_ino, &dir, bi, 0);
         if (!dblk) continue;
-        if (meta_read(dblk, blk_dir) != 0) return -1;
+        if (meta_read(dblk, blk_dir) != 0) return -E_IO;
         struct monfs_dirent *ents = (struct monfs_dirent *)blk_dir;
         for (u32 i = 0; i < MONFS_DIRENTS_PER_BLK; i++) {
+            /* Duplikatum ellen: az fsck is ezt a fuggvenyt hasznalja javitasokhoz. */
+            if (ents[i].inode != 0 && ents[i].name_len == nlen &&
+                memcmp(ents[i].name, name, nlen) == 0) return -E_EXIST;
             if (ents[i].inode == 0) {
                 memset(&ents[i], 0, sizeof(ents[i]));
                 ents[i].inode = child_ino;
                 ents[i].type = type;
                 ents[i].name_len = (u8)nlen;
                 memcpy(ents[i].name, name, nlen);
-                if (meta_write(dblk, blk_dir) != 0) return -1;
+                if (meta_write(dblk, blk_dir) != 0) return -E_IO;
                 return 0;
             }
         }
     }
 
     u32 dblk = dir_get_block(dir_ino, &dir, num_blks, 1);
-    if (!dblk) return -1;
-    if (meta_read(dblk, blk_dir) != 0) return -1;
+    if (!dblk) return -E_NOMEM;
+    if (meta_read(dblk, blk_dir) != 0) return -E_IO;
     struct monfs_dirent *ents = (struct monfs_dirent *)blk_dir;
     memset(&ents[0], 0, sizeof(ents[0]));
     ents[0].inode = child_ino;
     ents[0].type = type;
     ents[0].name_len = (u8)nlen;
     memcpy(ents[0].name, name, nlen);
-    if (meta_write(dblk, blk_dir) != 0) return -1;
+    if (meta_write(dblk, blk_dir) != 0) return -E_IO;
     return 0;
 }
 
@@ -597,12 +605,17 @@ int monfs_format(u32 journal_blocks, u32 inode_blocks) {
     u32 bm_start = i_start + inode_blocks;
     u32 d_start  = bm_start + bm_blocks;
 
-    if (d_start >= total) {
+    if (d_start <= bm_start || d_start >= total ||
+        (u64)bm_blocks * MONFS_BLOCK_SIZE * 8u < total) {
         irq_unlock(f);
         return -1;
     }
 
+    /* Formazas kozben ne legyen aktiv csatolas / tranzakcio: a superblock kiirasaval
+       lesz a lemez egyetlen atallasi pontja (aramkimaradas elotte: regi FS, utana: uj FS). */
+    mounted = 0;
     monfs_journal_abort();
+    memset(open_files, 0, sizeof(open_files));
     jrnl_write_off = 0;
     jrnl_cur_seq = 0;
 
@@ -625,21 +638,23 @@ int monfs_format(u32 journal_blocks, u32 inode_blocks) {
 
     memset(blk_tmp, 0, MONFS_BLOCK_SIZE);
     for (u32 b = 1; b < d_start; b++) {
-        if (bdev_write(b, blk_tmp) != 0) { irq_unlock(f); return -1; }
+        if (bdev_write(b, blk_tmp) != 0) { sb.magic = 0; irq_unlock(f); return -1; }
     }
 
-    if (sb_write_flush() != 0) { irq_unlock(f); return -1; }
-    if (bitmap_mark_range_used(0, d_start) != 0) { irq_unlock(f); return -1; }
+    /* Elobb a bitterkep es a gyoker, es LEGVEGUL a superblock: igy egy felbeszakadt
+       formazas nem hagy hasznalhatonak tuno, de ures bitterkeppel rendelkezo lemezt. */
+    if (bitmap_mark_range_used(0, d_start) != 0) { sb.magic = 0; irq_unlock(f); return -1; }
 
     u32 root = inode_alloc(MONFS_TYPE_DIR);
-    if (root != sb.root_inode) { irq_unlock(f); return -1; }
+    if (root != sb.root_inode) { sb.magic = 0; irq_unlock(f); return -1; }
     if (dir_add_entry_in(root, ".", root, MONFS_TYPE_DIR) != 0 ||
-        dir_add_entry_in(root, "..", root, MONFS_TYPE_DIR) != 0) {
+        dir_add_entry_in(root, "..", root, MONFS_TYPE_DIR) != 0 ||
+        sb_write_flush() != 0) {
+        sb.magic = 0;
         irq_unlock(f);
         return -1;
     }
 
-    memset(open_files, 0, sizeof(open_files));
     mounted = 1;
     irq_unlock(f);
     return 0;
@@ -652,21 +667,50 @@ int monfs_mount(void) {
 
     u32 saved_csum = tmp_sb.checksum;
     tmp_sb.checksum = 0;
-    if (tmp_sb.magic != MONFS_MAGIC ||
-        tmp_sb.block_size != MONFS_BLOCK_SIZE ||
-        tmp_sb.total_blocks > bdev_block_count() ||
-        sb_checksum(&tmp_sb) != saved_csum) {
+    int csum_ok = (sb_checksum(&tmp_sb) == saved_csum);
+    tmp_sb.checksum = saved_csum;
+
+    /* A checksum nem ved a belsoleg konzisztens, de ertelmetlen geometria ellen: minden
+       tartomanyt ellenorizzunk, mielott barmely blokkra irnank. */
+    u32 dev_blks = bdev_block_count();
+    int geom_ok =
+        tmp_sb.magic == MONFS_MAGIC &&
+        tmp_sb.version == MONFS_VERSION &&
+        tmp_sb.block_size == MONFS_BLOCK_SIZE &&
+        tmp_sb.total_blocks > 0 && tmp_sb.total_blocks <= dev_blks &&
+        tmp_sb.journal_blocks >= MONFS_MIN_JOURNAL &&
+        tmp_sb.inode_blocks > 0 && tmp_sb.bitmap_blocks > 0 &&
+        tmp_sb.journal_start == 1 &&
+        tmp_sb.inode_start == tmp_sb.journal_start + tmp_sb.journal_blocks &&
+        tmp_sb.bitmap_start == tmp_sb.inode_start + tmp_sb.inode_blocks &&
+        tmp_sb.data_start == tmp_sb.bitmap_start + tmp_sb.bitmap_blocks &&
+        tmp_sb.data_start < tmp_sb.total_blocks &&
+        tmp_sb.root_inode != 0 && tmp_sb.root_inode < tmp_sb.inode_count &&
+        (u64)tmp_sb.bitmap_blocks * MONFS_BLOCK_SIZE * 8u >= tmp_sb.total_blocks;
+
+    if (!csum_ok || !geom_ok) {
+        bootlog_warn("monfs", "ervenytelen vagy serult superblock (checksum %s, geometria %s)",
+                     csum_ok ? "jo" : "hibas", geom_ok ? "jo" : "hibas");
         irq_unlock(f);
         return -1;
     }
-    tmp_sb.checksum = saved_csum;
+
     sb = tmp_sb;
     memset(open_files, 0, sizeof(open_files));
     monfs_journal_abort();
     jrnl_write_off = 0;
     mounted = 1;
 
-    monfs_journal_replay();          /* commitolt, de nem checkpointolt tranzakciok befejezese */
+    /* Commitolt, de nem checkpointolt tranzakcio befejezese. Sikertelen replay eseten is
+       csatolva marad, hogy a 'fsck auto' javithassa a naplot. */
+    int rr = monfs_journal_replay();
+    if (rr > 0) {
+        bootlog_warn("monfs", "elozo leallitas utan a naplo visszajatszotta a fuggoben levo tranzakciot (%u rekord)",
+                     (u32)rr);
+    } else if (rr < 0) {
+        sb.state = MONFS_STATE_DIRTY;
+        bootlog_warn("monfs", "naplo-visszajatszas sikertelen; futtass 'fsck auto'-t az adatok ellenorzesere");
+    }
 
     irq_unlock(f);
     return 0;
@@ -720,8 +764,10 @@ int monfs_fsck(void) {
     return 0;
 }
 
-/* Negativ errno-kkal ter vissza hibanal (-1 is negativ, igy a regi '< 0' vizsgalatok
-   valtozatlanul mukodnek), hogy a syscall rtemes hibakodot adhasson tovabb. */
+/* Minden nyilvanos muvelet negativ errno-val ter vissza hibanal (-1 is negativ, igy a regi
+   '< 0' vizsgalatok valtozatlanul mukodnek), hogy a syscall rtemes hibakodot adhasson tovabb.
+   A kozos statikus munkapufferek (blk_tmp, blk_dir, blk_data, io_scratch, ptrs_*) miatt
+   MINDEN utvonalat irq_lock ved: a syscall preempcio engedelyezve fut. */
 int monfs_create(const char *path, u16 mode) {
     if (!mounted || !path) return -E_INVAL;
     u16 typ = mode ? mode : MONFS_TYPE_FILE;
@@ -734,19 +780,20 @@ int monfs_create(const char *path, u16 mode) {
         return -E_NOENT;
     }
     if (!name[0]) { irq_unlock(f); return -E_INVAL; }
-    if (existing != 0) { irq_unlock(f); return -E_IO; }
+    if (existing != 0) { irq_unlock(f); return -E_EXIST; }
 
     monfs_journal_begin();
 
     u32 ino = inode_alloc(typ);
     if (!ino) { monfs_journal_abort(); irq_unlock(f); return -E_NOMEM; }
 
+    int rc = 0;
     if (typ == MONFS_TYPE_DIR) {
-        if (dir_add_entry_in(ino, ".", ino, MONFS_TYPE_DIR) != 0 ||
-            dir_add_entry_in(ino, "..", parent, MONFS_TYPE_DIR) != 0)
-            goto fail;
+        rc = dir_add_entry_in(ino, ".", ino, MONFS_TYPE_DIR);
+        if (rc == 0) rc = dir_add_entry_in(ino, "..", parent, MONFS_TYPE_DIR);
     }
-    if (dir_add_entry_in(parent, name, ino, (u8)typ) != 0) goto fail;
+    if (rc == 0) rc = dir_add_entry_in(parent, name, ino, (u8)typ);
+    if (rc != 0) goto fail;
 
     if (monfs_journal_commit() != 0) { irq_unlock(f); return -E_IO; }
     irq_unlock(f);
@@ -755,7 +802,7 @@ int monfs_create(const char *path, u16 mode) {
 fail:
     monfs_journal_abort();               /* semmi sem keruelt a lemezre */
     irq_unlock(f);
-    return -E_IO;
+    return rc;
 }
 
 int monfs_mkdir(const char *path) {

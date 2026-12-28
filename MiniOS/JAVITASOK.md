@@ -1,0 +1,101 @@
+# Javitasok a minios-ring3-complete.zip-hez (0.6.0 -> 0.6.2-ring3)
+
+## Forditasi hibak (a csomag eredetileg nem fordult le)
+1. src/kernel/monfs.h - a superblock 4092 bajt volt (kellett: 4096), az inode 116 (kellett: 128).
+   Superblock: ujra 64 bajtos fejlec (`u32 reserved2` a checksum utan), inode: `reserved[16]`.
+   (Az sb_checksum() a 60..63. bajtot kihagyja, ez igy pont a reserved2.)
+2. src/kernel/gdt_tss.c, src/kernel/syscall.c - az inline asm sztringekben nyers sortores volt
+   `\n` helyett ("lgdt %0<ujsor>" ...). Visszaalakitva.
+3. syscall_entry_asm nem volt deklaralva.
+
+## Futasi hibak, amiket a forditas nem mutat
+4. Ring 3 visszateres (syscall.c): a SYS_EXIT egy menet kozben elmentett ESP-re `ret`-elt, ami nem
+   visszateresi cim volt -> a shellbe nem lehetett visszaterni. Uj: ring3_enter()/ring3_leave() asm
+   (callee-saved regiszterek + EFLAGS mentese, tiszta visszateres).
+5. Felhasznaloi cimter: 0x00800000 az identitas-lekepezett RAM-ban volt (a PDE nem USER, es a kernel
+   sajat lapjat irta felul / hagyta lyukasan). Uj: 0x40000000, a RAM-on kivul.
+6. A tesztprogram C-ben irt fuggveny volt, az uzenet a kernel .rodata-jabol jott (supervisor lap ->
+   #PF ring 3-bol). Uj: helyfuggetlen asm blob (.user.text), az uzenet a blobban van.
+7. A TSS esp0 a ring3_run_demo aktualis verme volt -> a ring 3 megszakitasai felulirtak volna a
+   mentett regisztereket. Uj: sajat 8 KB kernel verem a ring 3-nak.
+8. Syscall pointer-ellenorzes nem volt: SYS_READ/SYS_WRITE/SYS_OPEN barmilyen cimet elfogadott
+   (felhasznaloi program tetszoleges kernel-memoriat olvashatott/irhatott). Uj: csak a
+   0x40000000..0x40003000 ablak, az utvonal masolasa hataroltan.
+9. Kivetelkezelo: ring 3-bol jovo hiba (#GP, #PF...) kernel panic-ot okozott. Uj: a program kilovese,
+   vissza a shellbe (r3fault parancs teszteli).
+10. cmd_telepit.c - 512 KB-os static puffer (.bss) miatt a kernel .bss-e 0xC0D80-ig nyult:
+    atfedte a boot vermet (0x90000) es a VGA/ROM teruletet (0xA0000+). Most a kupacbol foglal;
+    a kernel_end 0x40D80.
+
+## Journal (0.6.2) - a monfs_write nem naplozott
+11. monfs_write sosem hivta a monfs_journal_begin/commit-ot -> irasnal jrnl_active == 0, semmi sem
+    kerult a naploba. Ezen felul a napló maga sem volt write-ahead: a metaadatot ELOBB irta a helyere,
+    es csak UTANA naplozta, a mutato-blokkok (indirekt) pedig egyaltalan nem kerultek naploba.
+    Uj felepites (src/kernel/monfs.c):
+    - tranzakcio alatt a metaadat-blokkok (inode tabla, bitmap, konyvtar, mutato blokkok) csak RAM-ban
+      valtoznak (meta_read/meta_write, max. 12 blokk/tranzakcio);
+    - commit: elobb naplo (rekordok + COMMIT), csak utana checkpoint a vegleges helyre;
+    - mount-kor mindig replay: a commitolt, de nem checkpointolt tranzakciot befejezi, a commit
+      nelkulit eldobja;
+    - monfs_write blokkonkent egy tranzakcio (az adat "ordered" modban a meg nem hivatkozott blokkba);
+    - create/mkdir/unlink egy tranzakcio, hiba eseten monfs_journal_abort() (semmi sem keruel a lemezre);
+    - monfs_format: legalabb 13 naplo-blokk (a 32 alapertek rendben van).
+    Ellenorzes: tesztek/futtat.sh - osszeomlas-szimulacio minden lemezirasi ponton (write, create,
+    mkdir, dupla-indirekt write, unlink), a visszajatszas kozbeni aramkimaradassal is, fuggetlen
+    konzisztencia-ellenorzovel (szivargo blokk, kettos foglalas, arva inode, logo mutato).
+    A regi kodon ugyanez 67 futasbol 48-at elbukik, az ujon 357/357 rendben.
+    Ismert hatar: egy MEGLEVO adatblokk felulirasa nem atomi (nincs adat-naplozas), es blokkonkent
+    egy commit lassabb, mint a korabbi, naplo nelkuli iras.
+
+## Nem valtoztattam (de erdemes tudni)
+- (MEGOLDVA a 0.11.0-ban, lasd BOOT.md) stage1: a regi valtozat SECTORS szektort egyetlen BIOS-hivasban olvasott (127-es korlat, savhatar, 64 KiB DMA-hatar).
+- diskmgr.c: a -Warray-bounds figyelmeztetes fals pozitiv (a ciklus 4 lemezre korlatozott).
+- monfs: format/irasok kozben az irq_lock hosszan tiltja a megszakitasokat (ATA PIO).
+
+## 0.11.1 - sys_read / sys_write / sys_open: ellenorzes a mellekhatas elott
+- `sys_read` elobb olvasott a fajlbol / fogadott billentyut, es csak utana ellenorizte a celcimet (`copy_to_user`): hibas pointernel az adat
+  elfogyott (a fajlpozicio elore lepett, a billentyuk kikerultek a pufferbol, megjelent a visszhang), a program pedig hibat kapott.
+  Most a teljes celterulet (`user_range_ok`) a muvelet elott kerul ellenorzesre.
+- `sys_write`: hibas forrasnal nem keletkezik reszleges iras (fajl / konyzol).
+- `sys_open(O_CREAT)`: tele fd-tablanal nem hoz letre fajlt (elobb a hely, aztan a letrehozas).
+
+## 0.11.2 - boot-atadas, kernelverem, ring-3 beleresi allapot, konzol-szerializacio
+- **TSS.esp0** (`task.c`, `task.h`, `proc.c`): kernel szalra valtaskor nem allt vissza az indulasi veremre
+  (`0x90000`), igy a kovetkezo megszakitas az elozo (esetleg mar felszabaditott) folyamat kernelvermere tette
+  a keretet. Most a `proc_switch_hook` MINDEN valtasnal beallitja `tss.esp0`-t (`KERNEL_STACK_TOP` kernel
+  szalaknak, `stack + TASK_STACK_SIZE` folyamatoknak).
+- **Ring 3 -> kernel beleresi allapot** (`irq.h`, `exception.c`, `syscall.c`, `pit.c`, `keyboard.c`):
+  a CPU ilyenkor nem tolti ujra DS/ES/FS/GS-t, es a felhasznalo `DF` flagje is megmaradhat. Kivetel,
+  megszakitas es syscall beleresen `cld` + kernel adatszegmensek (`0x10`) betoltese; `irq_kernel_state()`
+  kozos segedfuggveny.
+- **Konzol-szerializacio** (`vga.c`, `vga.h`, `syscall.c`): `vga_begin()`/`vga_end()` megszakitas-
+  es preemptcio-tilassal vedik a `vga_putc`/`vga_clear` muveletet, illetve a `sys_write` es
+  `sys_read` (visszhang) konzol-kiirasat, igy ket folyamat kimenete nem keveredhet ossze.
+- **Vedett utvonalak** (`syscall.c`): `path_is()` konyvtarhatar-tudatosan ellenorzi `/boot`, `/bin`,
+  `/etc` elotagot (`/etcinfo` mar nem vedett, `/etc/x` tovabbra is az); teszt: `tesztek/t_syscall.c`.
+- **`monfs_create` errno** (`monfs.c`, `syscall.c`): `-E_INVAL`/`-E_NOENT`/`-E_NOMEM`/`-E_IO`
+  pontos hibakod, amit `sys_open(O_CREAT)` tovabbad; a regi `< 0` vizsgalatok valtozatlanul mukodnek.
+- **Boot-atadas** (`BOOT.md`, `bootinfo.h/.c`, `e820.h`, `pmm.c`, `stage1.S`, `stage2.asm`,
+  `tesztek/boot_emu.py`): verziozott `0x5000` bootinfo ABI (EFI/64 bites loaderhez is hasznalhato),
+  `stage1` stage2 magic ellenorzes (`M2`), `stage2` E820 -> E801 -> 88h memoria-felismeres
+  szintetikus E820 bejegyzesekkel, `PMM` biztonsagos fallback.
+
+## 0.11.3 - felhasznalobarát panik- es hiba-kepernyo
+- **Kozponti panic-modul** (`panic.h`, `panic.c`): `kernel_panic()` szoftveres fatalis hibakhoz,
+  `exception_panic()` CPU-kivetelekhez. A panik nem all vissza es nem indit ujra egyetlen
+  veletlen billentyure: szines, keretes, kozerheto magyar kepernyo magyarazza a tortenest
+  ("Mi tortent?", "Ok:", "Teendo:", reszletek fejlesztoknek), es explicit `[R]` ujrainditast
+  vagy `[S]` leallitast var. Minden szoveg ASCII (a VGA betutipus nem kezel UTF-8-at).
+- **Kivetel-feloldas** (`exception.c`, `panic.c`): a 32 CPU-kivetel emberi nevet es okot kap
+  (#PF: NULL mutato / nincs lekepezve / jogosulatlan lap, iras/olvasas, CR2; #GP: szelektor-index
+  es tabla; #DE, #UD, #DF, #SS, ...). Az uptime, verzio es az aktiv folyamat is lathato.
+- **Programhiba, nem panik** (`proc.c`, `panic.c`, `cmd_folyamat.c`): ring 3 hibaja `[WARN]`
+  sorral, kozerheto okkal, hibas cimmel es EIP-vel jelenik meg; a `futtat` a kilepesi kod
+  helyett rovid okot es ujraprobalasi tippet ad, a `folyamatok` zombi-sorai is okot mutatnak.
+- **Hibakod-szovegek** (`lib/kerrno.h/.c`): a syscall ABI negativ kodjaihoz kozos magyar
+  magyarazat (`cmd_folyamat.c`, `cmd_fs.c` hasznalja); `elf.c` reszletes uzenetei tovabbra is
+  megjelennek.
+- **Konzisztens boot-figyelmeztetesek** (`bootinfo.c`, `pmm.c`): `bootlog_warn` `[WARN]` badge
+  es idobelyeg a regi bootinfo / hianyzo E820 esetekre.
+- **Tesztelheto panik** (`cmd_teszt.c`): `osszeomlas <div0|ud|gp|pf|panik>` elobb jelzi,
+  melyik panik-kepernyot probalja ki; a `panik` kozvetlenul a szoftveres panik-utat mutatja.

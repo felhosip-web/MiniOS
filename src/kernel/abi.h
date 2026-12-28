@@ -22,15 +22,17 @@
 /* hibakodok (a visszateresi ertek a negaltjuk) */
 #define E_PERM         1
 #define E_NOENT        2
+#define E_INTR         4
 #define E_IO           5
 #define E_BADF         9
 #define E_NOMEM       12
 #define E_FAULT       14
+#define E_EXIST       17
+#define E_ISDIR       21
 #define E_INVAL       22
 #define E_MFILE       24
 #define E_NAMETOOLONG 36
 #define E_NOSYS       38
-#define E_INTR         4
 
 /* a felhasznaloi cimter: [USER_BASE, USER_TOP) */
 #define USER_BASE   0x40000000u
