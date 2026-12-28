@@ -99,3 +99,37 @@
   es idobelyeg a regi bootinfo / hianyzo E820 esetekre.
 - **Tesztelheto panik** (`cmd_teszt.c`): `osszeomlas <div0|ud|gp|pf|panik>` elobb jelzi,
   melyik panik-kepernyot probalja ki; a `panik` kozvetlenul a szoftveres panik-utat mutatja.
+
+## 0.11.4 - MonFS fajlrendszer atvizsgalasa: adatbiztonsag, errno, puffervedelem
+- **Superblock-ellenorzes es kompatibilitas** (`monfs.c`): a csatolas elott teljes geometriai
+  validacio (tartomanyok, meretek, inode-/bitmap-fedettség, verzió) es ellenorzoosszeg;
+  serult, de `MONFS_MAGIC`-gal rendelkezo lemeznel `[WARN]` boot-uzenet. A klaszikus
+  (56..63 kihagyott) es a v2 (csak 56..59 kihagyott) checksum-format egyarant elfogadja
+  a mount es az `fsck` is, igy a korabbi lemezkepek nem vesznek el. `monfs_info()` a PISZKOS
+  allapotnal `fsck auto`-t javasol, a bootlog is figyelmeztet erre.
+- **Tranzakcio-allapot** (`monfs.c`): `monfs_journal_commit()` `DIRTY`-re allitja `sb.state`-et
+  a naplo irasa elott, `CLEAN`-re a checkpoint utan; `abort()` `CLEAN`-re allit vissza.
+  Sikertelen replay eseten a FS csatolva marad PISZKOS allapotban, hogy az `fsck auto`
+  helyre tudja allitani. `monfsck_journal_selftest()` a visszajatszast is `irq_lock` alatt hivja.
+- **Biztonsagos formazas** (`monfs.c`): formazaskor a csatolas, a nyitott fajlok es a tranzakcio
+  torlodik; a bitterkep es a gyokerkonyvtar elobb kerul kiirasra, a superblock csak legvégül,
+  igy a felbeszakadt formazas nem hagy hasznalhatonak tuno, de ures lemezt. Ellenorzi a bitmap
+  fedettsegét is; hiba eseten `sb.magic = 0`.
+- **Kozos munkapufferek vedelme** (`monfs.c`): `monfs_read`, `monfs_readdir` es `monfs_close`
+  is `irq_lock`-ot vesz (a syscall preempcioval fut, a statikus 4 KB-os pufferek maskepp
+  osszekeveredhetnek). `monfs_read` tulcsordulas-biztos hosszklampingot kapott,
+  `monfs_write` a 32 bites fajlmeret-hatart ellenorzi.
+- **Konsekvens negativ errno-k** (`abi.h`, `kerrno.c`, `monfs.c`, `syscall.c`, `loader.c`):
+  `E_EXIST` (mar letezo nev), `E_ISDIR` (konyvtar/fajl utkozes), `E_BADF`, `E_MFILE`,
+  `E_NAMETOOLONG`, `E_PERM`, `E_NOENT`, `E_INVAL`, `E_IO`, `E_NOMEM`. A `resolve_path`
+  es minden nyilvanos muvelet pontos kodot ad vissza; a syscall es a betolto tovabbadja,
+  a regi `< 0` vizsgalatok valtozatlanul mukodnek. `monfs_create` a mode-ertekest is
+  ellenorzi, `monfs_write` reszleges irasnal a kiirt bajtszamot (POSIX), nem `-1`-et ad.
+- **Torlesi vedelmek** (`monfs.c`): nem torolheto a gyoker, a nem ures konyvtar, es a
+  jelenleg nyitott inode (use-after-free elkerulese); a `cmd_fs.c` `ir` parancsa elobb
+  bezarja, majd torli a regi fajlt, igy a feluliras nem hagyja meg a regi hosszabb tartalmat.
+- **Felhasznaloi hibaustenetek** (`cmd_fs.c`): `mkdir`, `ls`, `ir`, `olvas`, `rm` a konkret
+  magyar errno-szoveget mutatja.
+- **Ellenorzes**: `t_monfs`, `t_crash` (357 osszeomlasi pont), `t_syscall`, `t_fsck`
+  (273 ellenorzes), `monfs_tool` mkfs/put/get/fsck, valamint negativ errno es ket
+  checksum-formatu superblock kompatibilitasi proba: mind rendben.

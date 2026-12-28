@@ -108,7 +108,7 @@ static int sys_write(struct process *p, int fd, u32 buf, u32 len) {
             total += chunk;
         } else {
             int w = monfs_write(e->mfd, kb, chunk);
-            if (w <= 0) return total ? (int)total : -E_IO;
+            if (w < 0) return total ? (int)total : w;
             total += (u32)w;
             if ((u32)w < chunk) break;
         }
@@ -150,7 +150,7 @@ static int sys_read(struct process *p, int fd, u32 buf, u32 len) {
         u32 chunk = len - total;
         if (chunk > sizeof(kb)) chunk = sizeof(kb);
         int r = monfs_read(e->mfd, kb, chunk);
-        if (r < 0) return total ? (int)total : -E_IO;
+        if (r < 0) return total ? (int)total : r;
         if (r == 0) break;
         if (copy_to_user(&p->as, buf + total, kb, (u32)r) != 0) return total ? (int)total : -E_FAULT;
         total += (u32)r;
@@ -176,11 +176,13 @@ static int sys_open(struct process *p, u32 upath, u32 flags) {
 
     int mfd = monfs_open(path);
     if (mfd < 0 && (flags & O_CREAT)) {
+        if (mfd != -E_NOENT) return mfd;                  /* pl. tul sok nyitott fajl */
         int cr = monfs_create(path, 0);
         if (cr < 0) return cr;
         mfd = monfs_open(path);
+        if (mfd < 0) return mfd;
     }
-    if (mfd < 0) return -E_NOENT;
+    if (mfd < 0) return mfd;
     int fd = proc_fd_alloc(p, FD_FILE, (u8)want_write, mfd);
     if (fd < 0) { monfs_close(mfd); return fd; }
     return fd;
