@@ -1,6 +1,7 @@
 #include "drivers/pit.h"
 #include "kernel/idt.h"
 #include "kernel/io.h"
+#include "kernel/irq.h"
 #include "kernel/kit.h"
 #include "kernel/task.h"
 #include "kernel/proc.h"
