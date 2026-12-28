@@ -140,6 +140,10 @@
 - Az EDD DAP struktúra most közvetlenül a `chunk`, `dest_seg` és `cur_lba`
   változókra esik (16 bajt, nincs 6 szektorolási `mov` másolás), az EDD-jelző
   a BP regiszterben él, a felesleges `xor di,di` és a hosszú hibaüzenetek
-  rövidültek → 433 bajt (13 bajt tartalék a partíciótábla előtt).
-- Ellenőrzés: `as --32 --defsym SECTORS=240` + `.text` kibontása = pontosan 512 bajt,
-  `0xAA55` a 510. bajton; `nasm -f bin -DSECTORS=240 src/boot/stage2.asm` = 1024 bajt.
+  rövidült → 436 bajt (10 bajt tartalék a partíciótábla előtt); a `Hibas stage2`
+  üzenet megmaradt a boot-teszt miatt.
+- Ellenőrzés: `as --32 --defsym SECTORS=240` = 512 bajt, `0xAA55` a 510. bajton;
+  `nasm -f bin -DSECTORS=240 src/boot/stage2.asm` = 1024 bajt;
+  `tesztek/boot_emu.py`: 4499 ellenőrzés, 0 hiba; `tesztek/futtat.sh`: mind rendben.
+- `src/drivers/pit.c`: hiányzott `#include "kernel/irq.h"` az `irq_kernel_state()`
+  híváshoz (a `main`-ről örökölt fordítási hiba), pótolva.

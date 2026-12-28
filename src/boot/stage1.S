@@ -223,7 +223,7 @@ dest_seg:   .word 0                 /* +6: cel-szegmens */
 cur_lba:    .long 0, 0              /* +8: 64 bites LBA (felső szó mindig 0) */
 
 msg_err:    .asciz "\r\nHiba 0x"
-msg_stage2: .asciz "\r\nM2 hiba"
+msg_stage2: .asciz "\r\nHibas stage2"
 
     /* A boot-kod terulete az MBR 446. bajtjaig tart: utana a particiotabla van (a telepit megorzi).
        A .org hibaval all le, ha a kod+adat tulnyulna ezen ("attempt to move .org backwards"). */
