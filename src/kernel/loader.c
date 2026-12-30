@@ -36,7 +36,7 @@ int loader_resolve(const char *name, char *path, u32 pathsz) {
 
 int loader_read_file(const char *path, u32 cap, u8 **buf, u32 *size) {
     int fd = monfs_open(path);
-    if (fd < 0) return -E_NOENT;
+    if (fd < 0) return fd;
     u8 *b = kmalloc(cap);
     if (!b) { monfs_close(fd); return -E_NOMEM; }
     u32 got = 0;
@@ -52,7 +52,7 @@ int loader_read_file(const char *path, u32 cap, u8 **buf, u32 *size) {
             return 0;
         }
         int r = monfs_read(fd, b + got, want);
-        if (r < 0) { monfs_close(fd); kfree(b); return -E_IO; }
+        if (r < 0) { monfs_close(fd); kfree(b); return r; }
         if (r == 0) break;
         got += (u32)r;
     }

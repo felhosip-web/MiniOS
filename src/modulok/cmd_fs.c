@@ -20,15 +20,16 @@ COMMAND("formaz|mkfs", "", "MO_NFS blokktar formazasa", cmd_mkfs);
 
 static void cmd_mkdir(const char *arg) {
     if (!*arg) { kprintf("Hasznalat: mkdir <utvonal>\n"); return; }
-    if (monfs_mkdir(arg) >= 0) kprintf("Konyvtar letrehozva: %s\n", arg);
-    else kprintf("Hiba a konyvtar letrehozasakor: %s\n", arg);
+    int r = monfs_mkdir(arg);
+    if (r >= 0) kprintf("Konyvtar letrehozva: %s\n", arg);
+    else kprintf("Nem hozhato letre a konyvtar: %s (%s)\n", arg, errno_text(r));
 }
 COMMAND("konyvtar|mkdir", "<utvonal>", "Uj konyvtar letrehozasa", cmd_mkdir);
 
 static void cmd_ls(const char *arg) {
     const char *path = (*arg) ? arg : "/";
     int fd = monfs_open(path);
-    if (fd < 0) { kprintf("Nem sikerult megnyitni: %s\n", path); return; }
+    if (fd < 0) { kprintf("Nem olvashato: %s (%s)\n", path, errno_text(fd)); return; }
 
     struct monfs_dirent e;
     char name[MONFS_NAME_MAX + 1];
@@ -53,14 +54,11 @@ static void cmd_ir(const char *arg) {
     while (*arg == ' ') arg++;
     if (!path[0]) { kprintf("Hasznalat: ir <utvonal> <szoveg>\n"); return; }
 
-    monfs_create(path, MONFS_TYPE_FILE);
-    int fd = monfs_open(path);
-    if (fd < 0) { kprintf("Megnyitasi hiba: %s (%s)\n", path, errno_text(fd)); return; }
-
+    /* Feluliras: atomi csere egy tranzakcioban, igy hiba eseten a regi tartalom megmarad,
+       es a konyvtarakat sem lehet veletlenul fajlra cserelni. */
     u32 len = 0;
     while (arg[len]) len++;
-    int w = monfs_write(fd, arg, len);
-    monfs_close(fd);
+    int w = monfs_replace_file(path, arg, len);
     if (w < 0) kprintf("Iras hiba: %s (%s)\n", path, errno_text(w));
     else kprintf("Kiirva: %d bajt (%s)\n", w, path);
 }
@@ -82,8 +80,9 @@ COMMAND("olvas|cat", "<utvonal>", "Fajl tartalmanak kiirasa", cmd_olvas);
 
 static void cmd_rm(const char *arg) {
     if (!*arg) { kprintf("Hasznalat: rm <utvonal>\n"); return; }
-    if (monfs_unlink(arg) == 0) kprintf("Torolve: %s\n", arg);
-    else kprintf("Nem sikerult torolni: %s\n", arg);
+    int r = monfs_unlink(arg);
+    if (r == 0) kprintf("Torolve: %s\n", arg);
+    else kprintf("Nem sikerult torolni: %s (%s)\n", arg, errno_text(r));
 }
 COMMAND("torles|rm", "<utvonal>", "Fajl vagy ures konyvtar torlese", cmd_rm);
 

@@ -98,6 +98,7 @@ int  monfs_create(const char *path, u16 mode);
 int  monfs_open(const char *path);
 int  monfs_read(int fd, void *buf, u32 count);
 int  monfs_write(int fd, const void *buf, u32 count);
+int  monfs_replace_file(const char *path, const void *buf, u32 count);
 int  monfs_close(int fd);
 int  monfs_unlink(const char *path);
 int  monfs_mkdir(const char *path);
@@ -121,5 +122,6 @@ u32  monfs_x_blk_alloc(void);
 int  monfs_x_dir_add(u32 dir, const char *name, u32 child, u8 type);
 int  monfs_x_sb_flush(void);
 int  monfs_x_sb_csum_ok(const struct monfs_superblock *d);
+int  monfs_x_clear_dirty(void);
 
 #endif

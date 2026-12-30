@@ -104,16 +104,29 @@ void heap_dump(void) {
 
 void mem_info(void) {
     u32 usable_kb = 0;
+    struct bootinfo *bi = bootinfo_get();
     kprintf("BIOS memoriaterkep (E820):\n");
-    for (u32 i = 0; i < E820_COUNT; i++) {
-        struct e820_entry *e = &E820_TAB[i];
-        u32 kb = (e->len_hi << 22) | (e->len_lo >> 10);
-        kprintf("  0x");
-        if (e->base_hi) kprintf("%08X", e->base_hi);
-        kprintf("%08X  %u KB  %s\n", e->base_lo, kb, e820_name(e->type));
-        if (e->type == 1) usable_kb += kb;
+    /* Regi stage2-nel a 0x5018-as cim nem e820_count, hanem a tabla elso attr-mezoje:
+       csak ervenyes bootinfo es E820 flag eseten olvassuk a tablat. */
+    if (bootinfo_valid(bi) && (bi->flags & BOOTINFO_FLAG_E820)) {
+        u32 n = E820_COUNT;
+        if (n > BOOTINFO_MAX_E820) n = BOOTINFO_MAX_E820;
+        for (u32 i = 0; i < n; i++) {
+            struct e820_entry *e = &E820_TAB[i];
+            u32 kb = (e->len_hi << 22) | (e->len_lo >> 10);
+            kprintf("  0x");
+            if (e->base_hi) kprintf("%08X", e->base_hi);
+            kprintf("%08X  %u KB  %s\n", e->base_lo, kb, e820_name(e->type));
+            if (e->type == 1) usable_kb += kb;
+        }
+        kprintf("Hasznalhato RAM: %u MB\n", usable_kb / 1024);
+    } else if (bootinfo_valid(bi)) {
+        kprintf("  nincs E820 tabla; fallback: low=%u KB, high=%u KB\n",
+                bi->mem_low_kb, bi->mem_high_kb);
+        kprintf("Hasznalhato RAM (becsult): %u MB\n", (bi->mem_low_kb + bi->mem_high_kb) / 1024);
+    } else {
+        kprintf("  nincs ervenyes bootinfo / E820 tabla\n");
     }
-    kprintf("Hasznalhato RAM: %u MB\n", usable_kb / 1024);
     kprintf("Kernel:  0x%08X - 0x%08X (%u KB)\n", (u32)kernel_start, (u32)kernel_end,
             ((u32)kernel_end - (u32)kernel_start) / 1024);
     kprintf("Verem:   teteje 0x00090000 (lefele no)\n");

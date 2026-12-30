@@ -464,7 +464,7 @@ static int pass_journal(void) {
     if (h.sequence < want) { C.jstate = "csak regi, mar vegrehajtott tranzakciok maradvanyai (tiszta)"; return 0; }
     if (h.sequence > want) {
         prob(FK_JRNL_SEQ, 0, 0, 0, 0, 0, h.sequence, want, 0);
-        C.jstate = "sorszam-eltérés";
+        C.jstate = "sorszam-elt eres";
         return 0;
     }
     u32 off = 0, nrec = 0;
@@ -1052,6 +1052,10 @@ int monfsck_run(int mode, struct fsck_result *res_out) {
     kprintf("  Osszegzes: talalt %u, javitva %u, kihagyva %u, nem javithato %u, korok: %u\n",
             R.found, R.fixed, R.skipped, R.unfixable, R.rounds);
     R.remaining += C.ign;
+    /* Teljes, hiba nelkuli javitas utan a korbabb PISZKOS allapot mar nem aktualis;
+       ha maradt hiba vagy a superblock mentese elbukik, a jelzes megmarad. */
+    if (rc == 0 && mode != FSCK_CHECK && R.remaining == 0 && monfs_x_clear_dirty() != 0)
+        kprintf("  Figyelmeztetes: a superblock allapota nem mentheto.\n");
     free_all();
     if (res_out) *res_out = R;
     return rc < 0 ? rc : (R.remaining ? 1 : 0);
@@ -1118,7 +1122,10 @@ int monfsck_journal_selftest(void) {
     int sbok = monfs_x_read(0, c) == 0 && monfs_x_sb_csum_ok((const struct monfs_superblock *)c) &&
                ((const struct monfs_superblock *)c)->sequence == seq0 + 1;
     bad += st_check(sbok, "a lemezen levo superblock sorszama frissult, ellenorzoosszege jo");
-    bad += st_check(monfs_journal_replay() == 0, "a visszajatszas nem talal fuggoben levo tranzakciot");
+    u32 fl2 = irq_lock();
+    int no_pending = monfs_journal_replay() == 0;
+    irq_unlock(fl2);
+    bad += st_check(no_pending, "a visszajatszas nem talal fuggoben levo tranzakciot");
     kprintf(bad ? "Naplo-proba: %d HIBA\n" : "Naplo-proba: a naplo mukodik (minden lepes rendben)\n", bad);
     kfree(a); kfree(b); kfree(c);
     return bad ? 1 : 0;
