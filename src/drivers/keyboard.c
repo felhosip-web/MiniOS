@@ -21,11 +21,10 @@ static const char keymap_shift[] =
     "\0\033" "!@#$%^&*()_+\b\t" "QWERTYUIOP{}\n\0" "ASDFGHJKL:\"~\0|"
     "ZXCVBNM<>?\0*\0 ";
 
-struct interrupt_frame;
+struct interrupt_frame { u32 eip, cs, eflags; };
 
-__attribute__((interrupt))
-static void irq1_handler(struct interrupt_frame *frame) {
-    irq_kernel_state();                /* ring 3-bol jovet: DF=0 es kernel szegmensek */
+/* A szegmenseket es DF-et az assembly burkolo menti/allitja be/allitja vissza. */
+static IRQ_HANDLER_USED void irq1_handler(struct interrupt_frame *frame) {
     (void)frame;
     u8 sc = inb(0x60);
     if (sc == 0x1D) irq_ctrl = 1;                      /* Ctrl le */
@@ -38,8 +37,13 @@ static void irq1_handler(struct interrupt_frame *frame) {
     pic_eoi(1);
 }
 
+extern void irq1_entry_asm(void);
+#ifndef MINIOS_HOST
+IRQ_WRAPPER(irq1_entry_asm, irq1_handler)
+#endif
+
 void keyboard_init(void) {
-    idt_set(0x21, irq1_handler);
+    idt_set(0x21, irq1_entry_asm);
     while (inb(0x64) & 1) inb(0x60);
     pic_unmask(1);
 }

@@ -70,8 +70,8 @@ void pmm_init(void) {
         pmm_mark_usable(0, (u64)low_kb * 1024ULL);
         if (high_kb > 0)
             pmm_mark_usable(0x00100000ULL, 0x00100000ULL + (u64)high_kb * 1024ULL);
-        else
-            pmm_mark_usable(0x00100000ULL, 0x01000000ULL); /* legfeljebb 16MB biztos minimum */
+        /* Nincs firmware-altal igazolt high memoria: nem vehetunk fel 16 MB-os
+           feltetelezett tartomanyt, mert az nem biztos, hogy RAM (vagy foglalt). */
     }
 
     u32 res_end = HEAP_START + HEAP_SIZE;
@@ -81,6 +81,8 @@ void pmm_init(void) {
         if (!is_used(f)) { set_used(f); if (free_frames) free_frames--; }
     }
     init_free = free_frames;
+    if (init_free == 0)
+        bootlog_warn("pmm", "nincs hasznalhato fizikai memoria (az allokacio hibat ad)");
 }
 
 static u32 pmm_alloc_nolock(void) {

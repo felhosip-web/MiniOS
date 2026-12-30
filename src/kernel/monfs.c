@@ -37,21 +37,16 @@ static u32 ptrs_l1[MONFS_PTRS_PER_BLK];
 static u32 ptrs_l2[MONFS_PTRS_PER_BLK];
 
 static int   jrnl_active = 0;
+static u8    jrnl_saved_state = MONFS_STATE_CLEAN;  /* a tranzakcio elotti allapot */
 static u32   jrnl_cur_seq = 0;
 static u32   jrnl_write_off = 0;
 static u8    jrnl_blk_buf[MONFS_BLOCK_SIZE];
 static u8    jrnl_rec_buf[MONFS_BLOCK_SIZE];
 
-/* A superblock 56..59 bajtja a checksum, 60..63 a tartalek. A klaszikus format mindket
-   mezot kihagyja, a kesobbi ('v2') format csak a checksumot; az ellenorzes mindket
-   valtozatot elfogadja, igy a regi es az uj lemezkepek is csatolhatok. */
-static u32 sb_checksum(const struct monfs_superblock *s) {
-    const u8 *p = (const u8 *)s;
-    u32 sum = 0x12345678u;
-    for (u32 i = 0; i < 56; i++) sum = (sum * 131u) ^ p[i];
-    for (u32 i = 64; i < MONFS_BLOCK_SIZE; i++) sum = (sum * 131u) ^ p[i];
-    return sum;
-}
+/* A superblock 56..59 bajtja a checksum, 60..63 a tartalek. A kanonikus (v2) format
+   csak a checksum-mezot hagyja ki (60..63 beleszamit), ezt IRJA minden uj verzió,
+   igy a korabbi kernel/host tool is visszafele kompatibilis marad. A klaszikus
+   (56..63-at kihagyó) formatot a csatolas/fscK csak OLVASSA, atallitaskor normalizalja. */
 static u32 sb_checksum_v2(const struct monfs_superblock *s) {
     const u8 *p = (const u8 *)s;
     u32 sum = 0x12345678u;
@@ -59,10 +54,24 @@ static u32 sb_checksum_v2(const struct monfs_superblock *s) {
     for (u32 i = 60; i < MONFS_BLOCK_SIZE; i++) sum = (sum * 131u) ^ p[i];
     return sum;
 }
+static u32 sb_checksum_classic(const struct monfs_superblock *s) {
+    const u8 *p = (const u8 *)s;
+    u32 sum = 0x12345678u;
+    for (u32 i = 0; i < 56; i++) sum = (sum * 131u) ^ p[i];
+    for (u32 i = 64; i < MONFS_BLOCK_SIZE; i++) sum = (sum * 131u) ^ p[i];
+    return sum;
+}
+static int sb_checksum_ok(struct monfs_superblock *s) {
+    u32 saved = s->checksum;
+    s->checksum = 0;
+    int ok = (saved == sb_checksum_v2(s) || saved == sb_checksum_classic(s));
+    s->checksum = saved;
+    return ok;
+}
 
 static int sb_write_flush(void) {
     sb.checksum = 0;
-    sb.checksum = sb_checksum(&sb);
+    sb.checksum = sb_checksum_v2(&sb);
     return bdev_write(0, &sb);
 }
 
@@ -172,14 +181,16 @@ void monfs_journal_begin(void) {
     tx_count = 0;
     tx_overflow = 0;
     jrnl_cur_seq = sb.sequence + 1u;
+    jrnl_saved_state = sb.state;      /* abort ne torolje egy korabbi sikertelen replay PISZKOS jelzeset */
     jrnl_active = 1;
 }
 
 void monfs_journal_abort(void) {
+    int was_active = jrnl_active;
     jrnl_active = 0;                  /* a RAM-beli valtoztatasok eldobasa: a lemez erintetlen */
     tx_count = 0;
     tx_overflow = 0;
-    if (mounted) sb.state = MONFS_STATE_CLEAN;
+    if (mounted && was_active) sb.state = jrnl_saved_state;
 }
 
 /* Egy teljes metaadat-blokk kepet kuldi a tranzakcioba (a tipus csak tajekoztato). */
@@ -675,12 +686,7 @@ int monfs_mount(void) {
     struct monfs_superblock tmp_sb;
     if (bdev_read(0, &tmp_sb) != 0) { irq_unlock(f); return -1; }
 
-    u32 saved_csum = tmp_sb.checksum;
-    tmp_sb.checksum = 0;
-    u32 c1 = sb_checksum(&tmp_sb);
-    u32 c2 = sb_checksum_v2(&tmp_sb);
-    int csum_ok = (c1 == saved_csum || c2 == saved_csum);
-    tmp_sb.checksum = saved_csum;
+    int csum_ok = sb_checksum_ok(&tmp_sb);
 
     /* A checksum nem ved a belsoleg konzisztens, de ertelmetlen geometria ellen: minden
        tartomanyt ellenorizzunk, mielott barmely blokkra irnank. */
@@ -931,6 +937,105 @@ int monfs_write(int fd, const void *buf, u32 count) {
     return (done == 0 && count > 0) ? -E_IO : (int)done;
 }
 
+/* Egy fajl tartalmat egyetlen tranzakcioban cserel ki: az uj adatblokkok elobb
+   kiirodnak (ordered mod), majd az uj inode es a konyvtarbejegy valtasa naplozva
+   tortenik. Hiba eseten a regi fajl erintetlen marad; a regi inode csak a sikeres
+   commit UTAN szabadul fel. Konyvtart nem cserel (-E_ISDIR), nyitott fajlt nem
+   tapint (-E_PERM). */
+int monfs_replace_file(const char *path, const void *buf, u32 count) {
+    if (!path || (!buf && count)) return -E_INVAL;
+    u32 f = irq_lock();
+    if (!mounted) { irq_unlock(f); return -E_INVAL; }
+    u32 parent = 0, target_ino = 0;
+    u8 target_type = 0;
+    char name[MONFS_NAME_MAX + 1];
+    int rc = resolve_path(path, &parent, &target_ino, &target_type, name);
+    if (rc != 0) { irq_unlock(f); return rc; }
+    if (!name[0]) { irq_unlock(f); return -E_INVAL; }
+    if (target_ino == sb.root_inode) { irq_unlock(f); return -E_PERM; }
+    if (target_type == MONFS_TYPE_DIR) { irq_unlock(f); return -E_ISDIR; }
+    for (int i = 0; i < MONFS_MAX_OPEN; i++) {
+        if (open_files[i].used && open_files[i].ino == target_ino) {
+            irq_unlock(f);
+            return -E_PERM;
+        }
+    }
+
+    monfs_journal_begin();
+    u32 ino = inode_alloc(MONFS_TYPE_FILE);
+    if (!ino) { monfs_journal_abort(); irq_unlock(f); return -E_NOMEM; }
+
+    struct monfs_inode in;
+    int err = -E_IO;
+    if (read_inode(ino, &in) != 0) goto fail;
+    const u8 *src = (const u8 *)buf;
+    u32 done = 0;
+    while (done < count) {
+        u32 lbn   = done / MONFS_BLOCK_SIZE;
+        u32 off   = done % MONFS_BLOCK_SIZE;
+        u32 chunk = MONFS_BLOCK_SIZE - off;
+        if (chunk > count - done) chunk = count - done;
+
+        u32 pblk = monfs_map_block(&in, lbn, 1);
+        if (!pblk) { err = -E_NOMEM; goto fail; }
+        if (off != 0 || chunk != MONFS_BLOCK_SIZE) {
+            if (bdev_read(pblk, blk_data) != 0) goto fail;
+        }
+        memset(blk_data + off + chunk, 0, MONFS_BLOCK_SIZE - off - chunk);
+        memcpy(blk_data + off, src + done, chunk);
+        if (bdev_write(pblk, blk_data) != 0) goto fail;
+        done += chunk;
+    }
+    in.size = count;
+    if (write_inode(ino, &in) != 0) goto fail;
+
+    /* A konyvtarbejegy atirasa (vagy hianyzo fajlnal uj bejegyzes) csak az adat
+       sikeres kiirasa UTAN kovetkezhet. */
+    struct monfs_inode dir;
+    if (read_inode(parent, &dir) != 0) goto fail;
+    u32 nlen = 0;
+    while (name[nlen]) nlen++;
+    int found = 0;
+    u32 num_blks = (dir.size + MONFS_BLOCK_SIZE - 1u) / MONFS_BLOCK_SIZE;
+    if (target_ino) {
+        for (u32 bi = 0; bi < num_blks && !found; bi++) {
+            u32 dblk = dir_get_block(parent, &dir, bi, 0);
+            if (!dblk) continue;
+            if (meta_read(dblk, blk_dir) != 0) goto fail;
+            struct monfs_dirent *ents = (struct monfs_dirent *)blk_dir;
+            for (u32 i = 0; i < MONFS_DIRENTS_PER_BLK; i++) {
+                if (ents[i].inode == target_ino && ents[i].name_len == nlen &&
+                    memcmp(ents[i].name, name, nlen) == 0) {
+                    ents[i].inode = ino;
+                    ents[i].type  = MONFS_TYPE_FILE;
+                    if (meta_write(dblk, blk_dir) != 0) goto fail;
+                    found = 1;
+                    break;
+                }
+            }
+        }
+    }
+    if (!found) {
+        rc = dir_add_entry_in(parent, name, ino, MONFS_TYPE_FILE);
+        if (rc != 0) { err = rc; goto fail; }
+    }
+    if (monfs_journal_commit() != 0) { irq_unlock(f); return -E_IO; }
+
+    /* Csak a vegleges csere utan szabaditsuk fel a regi inode-ot es blokkjait. */
+    if (target_ino) {
+        monfs_journal_begin();
+        if (inode_free(target_ino) != 0 || monfs_journal_commit() != 0)
+            monfs_journal_abort();      /* legfeljebb felszabaditatlan blokk marad */
+    }
+    irq_unlock(f);
+    return (int)count;
+
+fail:
+    monfs_journal_abort();
+    irq_unlock(f);
+    return err;
+}
+
 int monfs_readdir(int fd, struct monfs_dirent *out) {
     if (fd < 0 || fd >= MONFS_MAX_OPEN || !out) return -E_INVAL;
     u32 fl = irq_lock();
@@ -1056,9 +1161,19 @@ int  monfs_x_sb_flush(void)                       { return sb_write_flush(); }
 int  monfs_x_sb_csum_ok(const struct monfs_superblock *d) {
     static struct monfs_superblock tmp;           /* 4 KB: nem a veremre */
     memcpy(&tmp, d, sizeof(tmp));
-    u32 saved = tmp.checksum;
-    tmp.checksum = 0;
-    return sb_checksum(&tmp) == saved || sb_checksum_v2(&tmp) == saved;
+    return sb_checksum_ok(&tmp);
+}
+
+/* sikeres teljes fsck-javitas utan a korbabb PISZKOS allapot torlese es mentese */
+int  monfs_x_clear_dirty(void) {
+    u32 f = irq_lock();
+    int r = 0;
+    if (mounted && sb.state != MONFS_STATE_CLEAN) {
+        sb.state = MONFS_STATE_CLEAN;
+        r = sb_write_flush();
+    }
+    irq_unlock(f);
+    return r;
 }
 
 static void monfs_modul_init(void) {

@@ -69,8 +69,9 @@
   megszakitas es syscall beleresen `cld` + kernel adatszegmensek (`0x10`) betoltese; `irq_kernel_state()`
   kozos segedfuggveny.
 - **Konzol-szerializacio** (`vga.c`, `vga.h`, `syscall.c`): `vga_begin()`/`vga_end()` megszakitas-
-  es preemptcio-tilassal vedik a `vga_putc`/`vga_clear` muveletet, illetve a `sys_write` es
-  `sys_read` (visszhang) konzol-kiirasat, igy ket folyamat kimenete nem keveredhet ossze.
+  es preemptcio-tilassal vedik a `vga_putc`/`vga_clear` muveletet, illetve a `sys_write`
+  256 bajtos darabjait es a `sys_read` visszhangjanak egy-egy karakteret; a darabok/karakterek
+  kozott ket folyamat kimenete elmeletileg megszakadhat, de egy-egy kiiras nem keveredik ossze.
 - **Vedett utvonalak** (`syscall.c`): `path_is()` konyvtarhatar-tudatosan ellenorzi `/boot`, `/bin`,
   `/etc` elotagot (`/etcinfo` mar nem vedett, `/etc/x` tovabbra is az); teszt: `tesztek/t_syscall.c`.
 - **`monfs_create` errno** (`monfs.c`, `syscall.c`): `-E_INVAL`/`-E_NOENT`/`-E_NOMEM`/`-E_IO`
@@ -104,13 +105,16 @@
 - **Superblock-ellenorzes es kompatibilitas** (`monfs.c`): a csatolas elott teljes geometriai
   validacio (tartomanyok, meretek, inode-/bitmap-fedettség, verzió) es ellenorzoosszeg;
   serult, de `MONFS_MAGIC`-gal rendelkezo lemeznel `[WARN]` boot-uzenet. A klaszikus
-  (56..63 kihagyott) es a v2 (csak 56..59 kihagyott) checksum-format egyarant elfogadja
-  a mount es az `fsck` is, igy a korabbi lemezkepek nem vesznek el. `monfs_info()` a PISZKOS
-  allapotnal `fsck auto`-t javasol, a bootlog is figyelmeztet erre.
-- **Tranzakcio-allapot** (`monfs.c`): `monfs_journal_commit()` `DIRTY`-re allitja `sb.state`-et
-  a naplo irasa elott, `CLEAN`-re a checkpoint utan; `abort()` `CLEAN`-re allit vissza.
+  (56..63 kihagyott) checksum-formatot olvasva elfogadja, de minden iras a kanonikus v2
+  (csak 56..59 kihagyott) formatot hasznalja, igy a korabbi kernel/host tool felől is
+  visszafele kompatibilis marad. `monfs_info()` a PISZKOS allapotnal `fsck auto`-t javasol,
+  a bootlog is figyelmeztet erre.
+- **Tranzakcio-allapot** (`monfs.c`, `monfsck.c`): `monfs_journal_commit()` `DIRTY`-re allitja
+  `sb.state`-et a naplo irasa elott, `CLEAN`-re a checkpoint utan; `abort()` a tranzakcio
+  ELOtti allapotot allitja vissza (igy egy korabbi sikertelen replay PISZKOS jelzetet nem torli).
   Sikertelen replay eseten a FS csatolva marad PISZKOS allapotban, hogy az `fsck auto`
-  helyre tudja allitani. `monfsck_journal_selftest()` a visszajatszast is `irq_lock` alatt hivja.
+  helyre tudja allitani; a teljes, hiba nelkuli javitas a PISZKOS jelzetet torli es menti.
+  `monfsck_journal_selftest()` a visszajatszast is `irq_lock` alatt hivja.
 - **Biztonsagos formazas** (`monfs.c`): formazaskor a csatolas, a nyitott fajlok es a tranzakcio
   torlodik; a bitterkep es a gyokerkonyvtar elobb kerul kiirasra, a superblock csak legvégül,
   igy a felbeszakadt formazas nem hagy hasznalhatonak tuno, de ures lemezt. Ellenorzi a bitmap
@@ -126,8 +130,9 @@
   a regi `< 0` vizsgalatok valtozatlanul mukodnek. `monfs_create` a mode-ertekest is
   ellenorzi, `monfs_write` reszleges irasnal a kiirt bajtszamot (POSIX), nem `-1`-et ad.
 - **Torlesi vedelmek** (`monfs.c`): nem torolheto a gyoker, a nem ures konyvtar, es a
-  jelenleg nyitott inode (use-after-free elkerulese); a `cmd_fs.c` `ir` parancsa elobb
-  bezarja, majd torli a regi fajlt, igy a feluliras nem hagyja meg a regi hosszabb tartalmat.
+  jelenleg nyitott inode (use-after-free elkerulese); a `cmd_fs.c` `ir` parancsa az uj
+  tartalmat `monfs_replace_file()`-fal csereli ki egyetlen tranzakcioban, igy hiba eseten
+  a regi fajl erintetlen marad, konyvtart pedig nem cserel le fajlra.
 - **Felhasznaloi hibaustenetek** (`cmd_fs.c`): `mkdir`, `ls`, `ir`, `olvas`, `rm` a konkret
   magyar errno-szoveget mutatja.
 - **Ellenorzes**: `t_monfs`, `t_crash` (357 osszeomlasi pont), `t_syscall`, `t_fsck`
@@ -147,3 +152,28 @@
   `tesztek/boot_emu.py`: 4499 ellenőrzés, 0 hiba; `tesztek/futtat.sh`: mind rendben.
 - `src/drivers/pit.c`: hiányzott `#include "kernel/irq.h"` az `irq_kernel_state()`
   híváshoz (a `main`-ről örökölt fordítási hiba), pótolva.
+
+## 0.11.6 - CodeRabbit PR-#2 észrevételek (megszakítás, boot, PMM, MonFS)
+- **IRQ szegmens-mentés** (`irq.h`, `pit.c`, `keyboard.c`): a közvetlenül IDT-be
+  regisztrált IRQ0/IRQ1 kezelők `0x10`-re állították DS/ES/FS/GS-t, de `iret` előtt
+  nem állították vissza a megszakított ring-3 folyamat szelektorait → a következő
+  felhasználói memóriaelérés `#GP`-t okozott. Most `IRQ_WRAPPER()` assembly burkoló
+  menti vissza a szelektorokat (és `cld`-zik), majd `iret` előtt visszaállítja őket,
+  a C handler sima függvényként kapja a CPU-keretet.
+- **E801 két tartomány** (`stage2.asm`): az E801 AX (1M..16M KB) és BX (16M feletti
+  64 KB blokkok) értékeit külön szintetikus E820-bejegyzésként adjuk ki, így a
+  15–16 MiB lyuk nem lesz allokálható; a 88h fallback továbbra is egybefüggő tartományt
+  ír le. Közös `add_e820_entry` segéd.
+- **PMM biztonságos fallback** (`pmm.c`): ha firmware nem igazolt magas memóriát,
+  nem feltételezünk 1M..16M RAM-ot; 0 szabad keretnél `[WARN]` hiba jelzése.
+- **`mem_info` bootinfo-védelem** (`mem.c`): érvénytelen bootinfo / E820 flag nélkül
+  nem olvassa a `0x5020`-nál lévő táblát (régi stage2-nél ott attribútum áll).
+- **MonFS**: superblock-írás kanonikus v2 checksummal (visszamenőlegesen kompatibilis),
+  `abort()` megőrzi a tranzakció előtti PISZKOS állapotot, `fsck auto` sikeres teljes
+  javítás után törli és menti azt; új `monfs_replace_file()` atomi felülírás
+  (`cmd_fs.c` `ir`), amely konyvtarcélt `-E_ISDIR`-rel utasít el és hiba esetén
+  megőrzi a régi tartalmat.
+- **Panic-kepernyő** (`panic.c`): `#SX` a 30. vektorra került (31: fenntartott), és a
+  80 karakteres keretsorok után nincs felesleges `\n` (nem görgeti ki a felső szegélyt),
+  és a cím beigazítása is az 80 oszlopos kerethez igazodik.
+- **Dokumentáció**: `JAVITASOK.md` konzol-szerializációs állítása darabszintűre pontosítva.

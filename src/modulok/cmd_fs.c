@@ -54,22 +54,11 @@ static void cmd_ir(const char *arg) {
     while (*arg == ' ') arg++;
     if (!path[0]) { kprintf("Hasznalat: ir <utvonal> <szoveg>\n"); return; }
 
-    /* Feluliras: a regi, hosszabb tartalom ne maradjon a fajl vegen. */
-    int old = monfs_open(path);
-    if (old >= 0) monfs_close(old);
-    if (old >= 0) {
-        int ur = monfs_unlink(path);
-        if (ur < 0) { kprintf("Nem irhato felul: %s (%s)\n", path, errno_text(ur)); return; }
-    }
-    int cr = monfs_create(path, MONFS_TYPE_FILE);
-    if (cr < 0) { kprintf("Nem hozhato letre: %s (%s)\n", path, errno_text(cr)); return; }
-    int fd = monfs_open(path);
-    if (fd < 0) { kprintf("Megnyitasi hiba: %s (%s)\n", path, errno_text(fd)); return; }
-
+    /* Feluliras: atomi csere egy tranzakcioban, igy hiba eseten a regi tartalom megmarad,
+       es a konyvtarakat sem lehet veletlenul fajlra cserelni. */
     u32 len = 0;
     while (arg[len]) len++;
-    int w = monfs_write(fd, arg, len);
-    monfs_close(fd);
+    int w = monfs_replace_file(path, arg, len);
     if (w < 0) kprintf("Iras hiba: %s (%s)\n", path, errno_text(w));
     else kprintf("Kiirva: %d bajt (%s)\n", w, path);
 }

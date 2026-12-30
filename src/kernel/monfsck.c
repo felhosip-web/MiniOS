@@ -1052,6 +1052,10 @@ int monfsck_run(int mode, struct fsck_result *res_out) {
     kprintf("  Osszegzes: talalt %u, javitva %u, kihagyva %u, nem javithato %u, korok: %u\n",
             R.found, R.fixed, R.skipped, R.unfixable, R.rounds);
     R.remaining += C.ign;
+    /* Teljes, hiba nelkuli javitas utan a korbabb PISZKOS allapot mar nem aktualis;
+       ha maradt hiba vagy a superblock mentese elbukik, a jelzes megmarad. */
+    if (rc == 0 && mode != FSCK_CHECK && R.remaining == 0 && monfs_x_clear_dirty() != 0)
+        kprintf("  Figyelmeztetes: a superblock allapota nem mentheto.\n");
     free_all();
     if (res_out) *res_out = R;
     return rc < 0 ? rc : (R.remaining ? 1 : 0);

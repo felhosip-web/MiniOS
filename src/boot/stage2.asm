@@ -119,13 +119,17 @@ detect_memory_fallback:
     test bx, bx
     jz .try_88
 .e801_ok:
-    movzx eax, ax                   ; AX = KB 1M..16M kozott
-    movzx ebx, bx                   ; BX = 64KB blokkok 16M felett
-    shl ebx, 6                      ; 64KB blokkok -> KB
+    push ax                         ; E801 also tartomany: KB 1M..16M
+    push bx                         ; E801 felso tartomany: 64KB blokkok 16M felett
+    movzx eax, ax
+    movzx ebx, bx
+    shl ebx, 6                      ; 64KB blokkok -> KB (ossz, diagnosztikai)
     add eax, ebx
     mov [BOOTINFO_ADDR + 20], eax   ; mem_high_kb
     or dword [BOOTINFO_ADDR + 8], 2 ; flags: fallback mem info
-    call synth_e820_from_high
+    pop bx
+    pop ax
+    call synth_e820_from_e801       ; ket kulon tartomany, a 15..16M res nem epsz ki
     ret
 
 .try_88:
@@ -164,44 +168,82 @@ detect_memory_fallback:
 .done2:
     ret
 
-; szintetikus E820 a low/high KB alapjan (csak ha nincs igazi E820)
-synth_e820_from_high:
-    mov di, BOOTINFO_ADDR + 32
-    xor bp, bp
-    ; bejegyzes 0: alacsony memoria, type 1
-    mov eax, [BOOTINFO_ADDR + 16]   ; low KB
-    test eax, eax
-    jz .no_low_entry
-    shl eax, 10                     ; bajt
-    mov dword [di+0], 0             ; base_lo
-    mov dword [di+4], 0             ; base_hi
-    mov dword [di+8], eax           ; len_lo
-    mov dword [di+12], 0            ; len_hi
-    mov dword [di+16], 1            ; type = usable
-    mov dword [di+20], 1            ; attr
-    add di, 24
-    inc bp
-.no_low_entry:
-    ; bejegyzes 1: 0x00100000 - (1M + high_kb), type 1
-    mov eax, [BOOTINFO_ADDR + 20]
-    test eax, eax
-    jz .no_high_entry
-    xor edx, edx
-    mov ecx, 1024
-    mul ecx                         ; edx:eax = bytes
-    mov dword [di+0], 0x00100000    ; base_lo = 1MB
+; szintetikus E820-bejegyzes hozzaadasa: eax=base, ebx=hossz (bajt), ecx=tipus
+; di = tablalejaro mutato, bp = bejegyzes-szamlalo
+add_e820_entry:
+    mov dword [di+0], eax
     mov dword [di+4], 0
-    mov dword [di+8], eax
-    mov dword [di+12], edx
-    mov dword [di+16], 1
+    mov dword [di+8], ebx
+    mov dword [di+12], 0
+    mov dword [di+16], ecx
     mov dword [di+20], 1
     add di, 24
     inc bp
-.no_high_entry:
+    ret
+
+; szintetikus E820 a low/high KB alapjan (88h fallback: 1M-tol folytonos)
+synth_e820_from_high:
+    mov di, BOOTINFO_ADDR + 32
+    xor bp, bp
+    mov ecx, [BOOTINFO_ADDR + 16]   ; low KB
+    test ecx, ecx
+    jz .no_low_entry
+    xor eax, eax
+    mov ebx, ecx
+    shl ebx, 10                     ; bajt
+    mov ecx, 1                      ; type = usable
+    call add_e820_entry
+.no_low_entry:
+    mov ebx, [BOOTINFO_ADDR + 20]   ; high KB (1M felett, folytonos)
+    test ebx, ebx
+    jz synth_e820_finish
+    shl ebx, 10
+    mov eax, 0x00100000             ; base = 1MB
+    mov ecx, 1
+    call add_e820_entry
+    jmp synth_e820_finish
+
+; E801: AX = KB 1M..16M, BX = 64KB blokkok 16M felett; a ket tartomany kozotti
+; 15..16M lyukat NEM szabad hasznalhatonak nyilvanitani.
+synth_e820_from_e801:
+    push ax
+    push bx
+    mov di, BOOTINFO_ADDR + 32
+    xor bp, bp
+    mov ecx, [BOOTINFO_ADDR + 16]   ; low KB
+    test ecx, ecx
+    jz .no_low_entry
+    xor eax, eax
+    mov ebx, ecx
+    shl ebx, 10
+    mov ecx, 1
+    call add_e820_entry
+.no_low_entry:
+    pop bx
+    pop ax
+    movzx eax, ax
+    shl eax, 10                     ; 1M..16M hossz bajtban
+    test eax, eax
+    jz .no_mid_entry
+    mov ebx, eax                    ; length
+    mov eax, 0x00100000             ; base = 1MB
+    mov ecx, 1
+    call add_e820_entry
+.no_mid_entry:
+    movzx ebx, bx
+    shl ebx, 16                     ; 64KB blokkok -> bajt (16M felett)
+    test ebx, ebx
+    jz synth_e820_finish
+    mov eax, 0x01000000             ; base = 16MB
+    mov ecx, 1
+    call add_e820_entry
+    jmp synth_e820_finish
+
+synth_e820_finish:
     mov [BOOTINFO_ADDR + 24], bp
-    cmp bp, 0
-    je .none
-    or dword [BOOTINFO_ADDR + 8], 5 ; flags: E820(synth) + fallback
+    test bp, bp
+    jz .none
+    or dword [BOOTINFO_ADDR + 8], 5 ; flags: E820(szintetikus) + fallback
 .none:
     ret
 

@@ -33,9 +33,9 @@ static const char *const exc_name[32] = {
     "Virtualizacios hiba (#VE)",
     "Vezerlesi vedelmi hiba (#CP)",
     "Fenntartott", "Fenntartott", "Fenntartott", "Fenntartott",
-    "Fenntartott", "Fenntartott", "Fenntartott",
-    "Biztonsagi kivetel (#SX)",
-    "Fenntartott"
+    "Fenntartott", "Fenntartott", "Fenntartott", "Fenntartott",
+    "Biztonsagi kivetel (#SX)",                 /* 30 */
+    "Fenntartott"                               /* 31 */
 };
 
 static const char *exc_explain(u32 vec) {
@@ -114,8 +114,10 @@ static void panic_banner(const char *cim) {
     vga_set_color(vga_attr(VGA_WHITE, VGA_BLUE));
     vga_clear();
 
+    /* Minden keretsor pontosan 80 karakter: a vga_putc igy maga lep a kovetkezo sorba,
+       ezert nem szabad kulon '\n'-t kuldeni (az ures sorokat és a felgorgetest okozna). */
     vga_set_color(vga_attr(VGA_WHITE, VGA_RED));
-    kprintf("+==============================================================================+\n");
+    kprintf("+==============================================================================+");
     u32 len = 0;
     while (cim && cim[len] && len < 74) len++;
     u32 left = (78 - len) / 2;
@@ -123,8 +125,8 @@ static void panic_banner(const char *cim) {
     for (u32 i = 0; i < left; i++) vga_putc(' ');
     for (u32 i = 0; i < len; i++)  vga_putc(cim[i]);
     for (u32 i = left + len; i < 78; i++) vga_putc(' ');
-    kprintf("|\n");
-    kprintf("+==============================================================================+\n\n");
+    kprintf("|");
+    kprintf("+==============================================================================+\n");
 }
 
 static void panic_footer_info(void) {
