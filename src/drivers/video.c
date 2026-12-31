@@ -165,7 +165,7 @@ static const u8 font5x7[95][7] = {
    regiszterek + DAC paletta + kurzor. Grafikus modbol valo kilepeskor ezt
    visszatoltjuk, igy nincs szukseg BIOS-ra a szoveges mod visszaallitasahoz. */
 #ifndef MINIOS_HOST
-#define FONT_BYTES (16 * 1024)             /* 512 glifa * 32 bajt (8x16) */
+#define FONT_BYTES (8 * 1024)              /* 512 glifa * 16 bajt (8x16); alap BIOS-font 4 KB */
 #define PLANE2_MEM ((volatile u8 *)0xA0000u)
 static u16 saved_text[VGA_CELLS];
 static u8  saved_font[FONT_BYTES];
