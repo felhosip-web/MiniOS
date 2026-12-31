@@ -59,7 +59,7 @@ jobs:
           ls -lh build/apps/*.elf 2>/dev/null || true
           echo "=== Kernel size check ==="
           if [ -f build/kernel.bin ]; then
-            echo "kernel: $(stat -c %s build/kernel.bin) bytes (max $(echo $(( (240 - 2) * 512 )) ) bytes)"
+            echo "kernel: $(stat -c %s build/kernel.bin) bytes (max $(echo $(( (248 - 2) * 512 )) ) bytes)"
           fi
 
       - name: Upload artifacts

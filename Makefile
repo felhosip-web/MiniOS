@@ -3,7 +3,7 @@ CFLAGS   = -m32 -ffreestanding -fno-pie -fno-stack-protector \
            -fno-asynchronous-unwind-tables -fno-tree-loop-distribute-patterns \
            -mgeneral-regs-only -O2 -Wall -Isrc -MMD -MP
 
-SECTORS   = 240
+SECTORS   = 248
 # GFXBOOT=1: stage2 beallitja a BOOTINFO_FLAG_GFXBOOT jelzetet, igy a kernel
 # indulaskor egybol a 320x200/256 szines grafikus kepernyon indit (ESC: vissza).
 GFXBOOT   ?= 0
