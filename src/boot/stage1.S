@@ -19,7 +19,7 @@
     .globl _start
 
     .ifndef SECTORS
-    .set SECTORS, 240
+    .set SECTORS, 248
     .endif
     .set LOAD_SEG, 0x07E0           /* 0x7E00 / 16 */
     .set MAX_CHUNK, 32

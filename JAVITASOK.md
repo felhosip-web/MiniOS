@@ -147,8 +147,8 @@
   a BP regiszterben él, a felesleges `xor di,di` és a hosszú hibaüzenetek
   rövidült → 436 bajt (10 bajt tartalék a partíciótábla előtt); a `Hibas stage2`
   üzenet megmaradt a boot-teszt miatt.
-- Ellenőrzés: `as --32 --defsym SECTORS=240` = 512 bajt, `0xAA55` a 510. bajton;
-  `nasm -f bin -DSECTORS=240 src/boot/stage2.asm` = 1024 bajt;
+- Ellenőrzés: `as --32 --defsym SECTORS=248` = 512 bajt, `0xAA55` a 510. bajton;
+  `nasm -f bin -DSECTORS=248 src/boot/stage2.asm` = 1024 bajt;
   `tesztek/boot_emu.py`: 4499 ellenőrzés, 0 hiba; `tesztek/futtat.sh`: mind rendben.
 - `src/drivers/pit.c`: hiányzott `#include "kernel/irq.h"` az `irq_kernel_state()`
   híváshoz (a `main`-ről örökölt fordítási hiba), pótolva.
@@ -177,3 +177,38 @@
   80 karakteres keretsorok után nincs felesleges `\n` (nem görgeti ki a felső szegélyt),
   és a cím beigazítása is az 80 oszlopos kerethez igazodik.
 - **Dokumentáció**: `JAVITASOK.md` konzol-szerializációs állítása darabszintűre pontosítva.
+
+## 0.12.0 - video driver javitas, VGA 13h grafika, felhasznaloi grafikus API
+- **Szoveges konzol allapot-szinkron** (`vga.c`, `screen.c`): a `kprintf`/`vga_putc` és a `scr_*`
+  fuggvenyek kulon szoftveres kurzor- és szinallapotot tartottak, igy a ket utvonal keverese
+  szetcsuszott kurzort és szinet eredmenyezett. A `scr_*` most minden writing muveletet
+  `vga_begin()`/`vga_end()` (IRQ + preemptcio-tilt) alatt vegez, es a CRTC-kurzort mindig
+  szinkronizalja (rejtett kurzor eseten is); `vga_put_at` szinten `vga_begin()`-t hasznal
+  `irq_lock()` helyett. A `scr_scroll` tobb nem engedi el kozben a zarolast (`scr_scroll_locked`),
+  igy a gorgetes kozben nem csuszhat be masik folyamat; uj `scr_save_state()`/`scr_restore_state()`
+  es `vga_text_save()`/`vga_text_restore()`/`vga_cursor_save()`/`vga_cursor_restore()`/
+  `vga_cursor_pos()` a grafikus modbol valo visszatereshez (a kurzor szoftveres allapota
+  rejtett kurzor eseten is megmarad).
+- **VGA 13h grafikus vezerlo** (`drivers/video.c`, `drivers/video.h`): 320x200 / 256 szin,
+  BIOS-hivas nelkul kozvetlenül a VGA regiszterekbol beallitott modus, 0xA0000 linearis
+  framebuffer, 16 EGA + 6x6x6 RGB + szurke paletta, 5x7 bitmap font. Primitvek:
+  `video_clear`, `video_pixel`, `video_pixel_get`, `video_rect`, `video_frame`, `video_line`
+  (pontos Cohen-Sutherland levagassal es 64 bites koztes szamitassal a 32 bites
+  tulcsordulas ellen), `video_text`, `video_demo`. `video_enter()` a teljes VGA-allapotot
+  (szoveges memoria, regiszterek, DAC paletta, CRTC kurzor) elmenti; `video_exit()` mindet
+  visszaallitja, igy nincs szukseg BIOS-ra.
+- **Belépési pontok**: `grafika` / `gfx` shell parancs (ESC/q: vissza), `make GFXBOOT=1`
+  (stage2 `BOOTINFO_FLAG_GFXBOOT`, azonnali grafikus inditas), illetve `/etc/autostart`
+  soraként a `grafika` parancs.
+- **Bootinfo v2** (`bootinfo.h`, `stage2.asm`): a regi 0..0x31F elrendezes valtozatlan,
+  a `0x320`-nal uj `bootinfo_video` (BIOS modus, oszlop, sor, VGA jelenlet) és
+  `BOOTINFO_FLAG_VIDEO`/`BOOTINFO_FLAG_GFXBOOT`; `bootinfo_valid()` v1-et is elfogad.
+- **int 0x80 grafikus rendszerhivasok** (`abi.h`, `syscall.c`, `user/ulib.h`):
+  `SYS_VIDEO_INFO..SYS_VIDEO_TEXT` (11..18), `u_video_info/enter/exit/clear/pixel/line/rect/text`.
+  Csak az eloter folyamat foglalhatja el a modot, a rajzolasi hivasok a tulajdonoshoz
+  kottak (`-E_PERM` / `-E_INVAL`), a tulajdonos kilepesekor a kernel visszaallitja
+  a szoveges konzolt. `u_video_text` szovege `strncpy_from_user`-vel masolodik.
+- **Minta alkalmazas** (`apps/rajz.c`): onallo felhasznaloi grafikus program (`futtat rajz`).
+- **Ellenorzes**: `tesztek/t_video.c` (47 ellenorzes + 400 determinista fuzz-person,
+  ASan/UBSan), `tesztek/t_stage2.py` (GFXBOOT/bootinfo ABI), `tesztek/t_syscall.c`
+  (tulajdonosi és pointer-vedelem), `tesztek/futtat.sh`, `boot_emu.py`.

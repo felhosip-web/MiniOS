@@ -8,6 +8,7 @@
 #include "kernel/loader.h"
 #include "kernel/gdt_tss.h"
 #include "kernel/panic.h"
+#include "drivers/video.h"
 #include "lib/kprintf.h"
 #include "lib/kstring.h"
 
@@ -228,6 +229,7 @@ int proc_spawn_path(const char *name, int argc, char **argv, int fg) {
 void proc_exit_current(int code, int reason) {
     struct process *p = proc_current();
     if (!p) task_exit();
+    video_release_current();                              /* ha ez a folyamat birtokolta a grafikat, allitsuk vissza */
     load_kernel_segments();                               /* ne maradjon felhasznaloi szegmens a kernel szalban */
 
     u32 fl = irq_lock();
@@ -246,6 +248,7 @@ void proc_fault(u32 vec, int has_err, u32 err, u32 eip, u32 cr2) {
     struct process *p = proc_current();
     if (!p) return;                                       /* kernel szal hibaja: marad a kernel panic */
     p->ex.vec = vec; p->ex.eip = eip; p->ex.addr = cr2;
+    video_release_current();                              /* elobb vissza szoveges modba, hogy a hibaadatok latszodjanak */
     kprintf("\n");
     panic_print_fault(p->name, p->pid, vec, has_err, err, eip, cr2);
     proc_exit_current(128 + (int)vec, EXIT_FAULT);

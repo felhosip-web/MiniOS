@@ -31,6 +31,7 @@ stage2_start:
 
     call detect_memory
     call detect_memory_fallback
+    call detect_video
 
     cli
     lgdt [gdt_descriptor]
@@ -46,7 +47,7 @@ init_bootinfo:
     xor eax, eax
     rep stosd
     mov dword [BOOTINFO_ADDR + 0], BOOTINFO_MAGIC
-    mov dword [BOOTINFO_ADDR + 4], 1          ; version
+    mov dword [BOOTINFO_ADDR + 4], 2          ; version (video adatokkal bovitett ABI)
     mov dword [BOOTINFO_ADDR + 16], 640       ; mem_low_kb alapertek
     ; alacsony memoria (INT 12h, KB)
     int 0x12
@@ -247,6 +248,35 @@ synth_e820_finish:
 .none:
     ret
 
+; Video-informacio a valos modbol: BIOS-modus, oszlop/sor szam, VGA jelenlet,
+; valamint a GFXBOOT kapcsolo (stage2 utolso bajtja = 'G' -> indulaskor grafika).
+detect_video:
+    ; a video blokk (0x320..0x327, 8 bajt) teljes nullazasa, hogy a 16 bites
+    ; mezok felso bajtja es a has_vga/pad is ismert erteku legyen
+    mov di, BOOTINFO_ADDR + 0x320
+    xor ax, ax
+    mov cx, 4                       ; 4 szo = 8 bajt
+    rep stosw
+    mov ah, 0x0F
+    int 0x10                        ; AL = modus, AH = oszlop, BH = aktualis lap
+    mov [BOOTINFO_ADDR + 0x320], al ; video.mode
+    mov [BOOTINFO_ADDR + 0x322], ah ; video.cols
+    mov bl, [0x0484]                ; BDA: sorok szama - 1 (40:84)
+    inc bl
+    mov [BOOTINFO_ADDR + 0x324], bl ; video.rows
+    mov ax, 0x1A00
+    int 0x10                        ; VGA BIOS jelenlet: AL = 1Ah
+    cmp al, 0x1A
+    jne .no_vga
+    mov byte [BOOTINFO_ADDR + 0x326], 1
+.no_vga:
+    or dword [BOOTINFO_ADDR + 8], 4 ; flags: video ervenyes
+    cmp byte [gfxboot_flag], 0x47   ; 'G' -> grafikus indulasi opcio
+    jne .no_gfxboot
+    or dword [BOOTINFO_ADDR + 8], 8 ; flags: GFXBOOT
+.no_gfxboot:
+    ret
+
 gdt_start:
     dq 0
 gdt_code:
@@ -289,4 +319,11 @@ pm_start:
     hlt
     jmp .halt
 
+times 0x3FF - ($ - $$) db 0         ; rogzitett hely: a stage2 utolso bajtja
+gfxboot_flag:
+%ifdef GFXBOOT
+    db 0x47                         ; 'G': grafikus modban indul (BOOTINFO_FLAG_GFXBOOT)
+%else
+    db 0
+%endif
 times 1024 - ($ - $$) db 0

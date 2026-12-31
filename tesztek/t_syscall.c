@@ -11,6 +11,7 @@
 #include "kernel/pmm.h"
 #include "kernel/vmm.h"
 #include "drivers/bdev.h"
+#include "drivers/video.h"
 
 /* ---- hamis fizikai memoria + lapkeret-kezelo ---- */
 #define PHYS_BASE 0x30000000u
@@ -37,7 +38,7 @@ int diskmgr_load_config(void) { return 0; }
 void kprintf(const char *f, ...) { (void)f; }
 
 /* ---- a folyamat es a kornyezete ---- */
-static struct process P;
+static struct process P, Q;
 static struct process *cur = &P;
 struct process *proc_current(void) { return cur; }
 int proc_is_foreground(const struct process *p) { return p == &P; }
@@ -63,6 +64,32 @@ void vga_end(u32 f) { (void)f; }
 static const char *kbd_script; static int kbd_pos;
 int keyboard_getchar_abortable(volatile int *abort) { if (abort && *abort) return -1; return kbd_script[kbd_pos] ? (unsigned char)kbd_script[kbd_pos++] : -1; }
 
+/* ---- grafikus driver helyettesito a rendszerhivas-utvonal tesztelesehez ---- */
+static int  v_mode = VIDEO_MODE_TEXT;
+static u32  v_owner = 0;
+static u16  v_boot_mode = 0x03;
+static int  v_calls;
+static char v_text[256];
+static int  v_last[6];
+int  video_mode(void) { return v_mode; }
+u16  video_boot_mode(void) { return v_boot_mode; }
+u32  video_owner(void) { return v_owner; }
+void video_set_owner(u32 pid) { v_owner = pid; }
+int  video_enter(void) { v_mode = VIDEO_MODE_GFX; return 0; }
+int  video_exit(void) { v_mode = VIDEO_MODE_TEXT; v_owner = 0; return 0; }
+void video_clear(u8 c) { v_calls++; v_last[0] = c; }
+void video_pixel(int x, int y, u8 c) { v_calls++; v_last[0] = x; v_last[1] = y; v_last[2] = c; }
+void video_line(int x1, int y1, int x2, int y2, u8 c) {
+    v_calls++; v_last[0] = x1; v_last[1] = y1; v_last[2] = x2; v_last[3] = y2; v_last[4] = c;
+}
+void video_rect(int x, int y, int w, int h, u8 c) {
+    v_calls++; v_last[0] = x; v_last[1] = y; v_last[2] = w; v_last[3] = h; v_last[4] = c;
+}
+void video_text(int x, int y, const char *s, u8 c) {
+    v_calls++; v_last[0] = x; v_last[1] = y; v_last[2] = c;
+    strncpy(v_text, s, sizeof v_text - 1); v_text[sizeof v_text - 1] = 0;
+}
+
 static int fails = 0;
 #define EXPECT(c, ...) do { if (!(c)) { printf("HIBA: "); printf(__VA_ARGS__); printf(" (sor %d)\n", __LINE__); fails++; } } while (0)
 #define UB 0x40001000u          /* RW felhasznaloi puffer (2 lap: 0x40001000 es 0x40002000) */
@@ -71,6 +98,18 @@ static int sc(u32 nr, u32 a, u32 b, u32 c) {
     struct syscall_regs r; memset(&r, 0, sizeof r);
     r.eax = nr; r.ebx = a; r.ecx = b; r.edx = c;
     if (setjmp(exit_jb)) return 0x7FFF0000 + exit_code;           /* a folyamat kilepett */
+    return (int)syscall_dispatch(&r);
+}
+static int sc4(u32 nr, u32 a, u32 b, u32 c, u32 d) {
+    struct syscall_regs r; memset(&r, 0, sizeof r);
+    r.eax = nr; r.ebx = a; r.ecx = b; r.edx = c; r.esi = d;
+    if (setjmp(exit_jb)) return 0x7FFF0000 + exit_code;
+    return (int)syscall_dispatch(&r);
+}
+static int sc5(u32 nr, u32 a, u32 b, u32 c, u32 d, u32 e) {
+    struct syscall_regs r; memset(&r, 0, sizeof r);
+    r.eax = nr; r.ebx = a; r.ecx = b; r.edx = c; r.esi = d; r.edi = e;
+    if (setjmp(exit_jb)) return 0x7FFF0000 + exit_code;
     return (int)syscall_dispatch(&r);
 }
 static void uput(u32 va, const char *s, u32 n) { if (copy_to_user(&P.as, va, s, n) != 0) { printf("uput hiba\n"); exit(9); } }
@@ -217,6 +256,42 @@ int main(void) {
         for (int i = 0; i < nf; i++) sc(SYS_CLOSE, fds[i], 0, 0);
         EXPECT(sc(SYS_OPEN, UB, 0, 0) == -E_NOENT, "a sikertelen open(O_CREAT) nem hozott letre fajlt");
     }
+
+    /* ---- VGA 13h grafikus rendszerhivasok: tulajdonos es eloter ellenorzes ---- */
+    Q.pid = 9; Q.state = P_RUNNING;
+    v_mode = VIDEO_MODE_TEXT; v_owner = 0; v_boot_mode = 0x03; v_calls = 0;
+    EXPECT(sc(SYS_VIDEO_INFO, 0, 0, 0) == ((0x03 << 16) | VIDEO_MODE_TEXT), "video_info szoveges modban");
+    EXPECT(sc(SYS_VIDEO_CLEAR, 1, 0, 0) == -E_INVAL, "rajzolas szoveges modban tilos");
+    EXPECT(sc(SYS_VIDEO_ENTER, 0, 0, 0) == 0 && v_mode == VIDEO_MODE_GFX && v_owner == P.pid,
+           "eloter folyamat belép a grafikus modba");
+    EXPECT(sc(SYS_VIDEO_INFO, 0, 0, 0) == ((0x03 << 16) | VIDEO_MODE_GFX), "video_info grafikus modban");
+    EXPECT(sc(SYS_VIDEO_ENTER, 0, 0, 0) == 0 && v_calls == 0, "sajat mod ujrabelépese idempotens");
+    EXPECT(sc(SYS_VIDEO_CLEAR, V_RED, 0, 0) == 0 && v_last[0] == V_RED, "video_clear parameter");
+    EXPECT(sc(SYS_VIDEO_PIXEL, 12, 34, 5) == 0 && v_last[0] == 12 && v_last[1] == 34 && v_last[2] == 5,
+           "video_pixel parameter");
+    EXPECT(sc5(SYS_VIDEO_LINE, 1, 2, 3, 4, 6) == 0 &&
+           v_last[0] == 1 && v_last[1] == 2 && v_last[2] == 3 && v_last[3] == 4 && v_last[4] == 6,
+           "video_line parameter (ESI/EDI is atadodik)");
+    EXPECT(sc5(SYS_VIDEO_RECT, 7, 8, 9, 10, 11) == 0 &&
+           v_last[0] == 7 && v_last[1] == 8 && v_last[2] == 9 && v_last[3] == 10 && v_last[4] == 11,
+           "video_rect parameter");
+    ustr(UB, "Grafika");
+    EXPECT(sc4(SYS_VIDEO_TEXT, 20, 30, UB, 15) == 0 &&
+           !strcmp(v_text, "Grafika") && v_last[0] == 20 && v_last[1] == 30 && v_last[2] == 15,
+           "video_text szoveg+felesz");
+    EXPECT(sc4(SYS_VIDEO_TEXT, 0, 0, 0x1000, 15) == -E_FAULT, "video_text kernel cimrol tilos");
+    EXPECT(sc4(SYS_VIDEO_TEXT, 0, 0, 0xFFFFFFF0u, 15) == -E_FAULT, "video_text tulcsordulo cim");
+    EXPECT(v_calls == 5, "a hibas video_text nem rajzolt");
+
+    cur = &Q;                                                   /* hatterfolyamat */
+    EXPECT(sc(SYS_VIDEO_ENTER, 0, 0, 0) == -E_PERM, "nem eloter folyamat nem foglalhatja el a grafikat");
+    EXPECT(sc(SYS_VIDEO_CLEAR, 0, 0, 0) == -E_PERM, "nem tulajdonos nem rajzolhat");
+    EXPECT(sc(SYS_VIDEO_EXIT, 0, 0, 0) == -E_PERM, "nem tulajdonos nem allithatja vissza a modot");
+    EXPECT(v_mode == VIDEO_MODE_GFX && v_owner == P.pid && v_calls == 5, "hatterfolyamat nem valtoztatott allapotot");
+    cur = &P;
+    EXPECT(sc(SYS_VIDEO_EXIT, 0, 0, 0) == 0 && v_mode == VIDEO_MODE_TEXT && v_owner == 0,
+           "tulajdonos visszaallitja a szoveges modot");
+    EXPECT(sc(SYS_VIDEO_ENTER, 0, 0, 0) == 0 && sc(SYS_VIDEO_EXIT, 0, 0, 0) == 0, " ujrafoglalas es kilepes");
 
     /* ---- egyeb ---- */
     EXPECT(sc(9999, 0, 0, 0) == -E_NOSYS && sc(0, 0, 0, 0) == -E_NOSYS && sc(0xFFFFFFFFu, 0, 0, 0) == -E_NOSYS, "ismeretlen szam");
