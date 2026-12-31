@@ -248,6 +248,7 @@ void proc_fault(u32 vec, int has_err, u32 err, u32 eip, u32 cr2) {
     struct process *p = proc_current();
     if (!p) return;                                       /* kernel szal hibaja: marad a kernel panic */
     p->ex.vec = vec; p->ex.eip = eip; p->ex.addr = cr2;
+    video_release_current();                              /* elobb vissza szoveges modba, hogy a hibaadatok latszodjanak */
     kprintf("\n");
     panic_print_fault(p->name, p->pid, vec, has_err, err, eip, cr2);
     proc_exit_current(128 + (int)vec, EXIT_FAULT);

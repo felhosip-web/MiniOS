@@ -37,20 +37,21 @@ static u16 host_text[VGA_CELLS];
 #define TEXT_MEM ((volatile u16 *)0xB8000u)
 #endif
 
-/* Mode 13h (320x200, 256 szin) VGA-regiszterek, BIOS nelkul.
-   A CRTC 0x13 (offset) = 40 szó = 320 pixel / 4 sík / 2, a 0x5F/0x3F
-   pedig a 320 pixeles soridőt adja. */
+/* Mode 13h (320x200, 256 szin, chain-4) VGA-regiszterek, BIOS nelkul.
+   Az ertekek az OSDev VGA Hardware / SeaBIOS stdvgamodes mode 13h tablajabol
+   szarmaznak: SEQ4=0x0E (chain-4), CRTC1=0x4F (320 pixel), CRTC9=0x41
+   (200 sor / scanline doubling), AC0x10=0x41 (grafika + 8 bites pixel). */
 static const u8 mode13_misc = 0x63;
-static const u8 mode13_seq[5]  = { 0x03, 0x08, 0x0F, 0x00, 0x06 };
+static const u8 mode13_seq[5]  = { 0x03, 0x01, 0x0F, 0x00, 0x0E };
 static const u8 mode13_crtc[25] = {
-    0x5F, 0x3F, 0x40, 0x83, 0x41, 0x7B, 0x0B, 0x3E, 0x00, 0x40,
-    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0xEA, 0x8C, 0xDF, 0x28,
-    0x00, 0xE7, 0x04, 0xE3, 0xFF
+    0x5F, 0x4F, 0x50, 0x82, 0x54, 0x80, 0xBF, 0x1F, 0x00, 0x41,
+    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x9C, 0x0E, 0x8F, 0x28,
+    0x40, 0x96, 0xB9, 0xA3, 0xFF
 };
 static const u8 mode13_gc[9] = { 0x00, 0x00, 0x00, 0x00, 0x00, 0x40, 0x05, 0x0F, 0xFF };
 static const u8 mode13_ac[20] = {
     0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15,
-    0x08, 0x00, 0x0F, 0x00
+    0x41, 0x00, 0x0F, 0x00
 };
 
 /* Klasszikus 16 szines EGA/VGA paletta (6 bites RGB). */
@@ -160,11 +161,14 @@ static const u8 font5x7[95][7] = {
     {0x00,0x00,0x08,0x15,0x02,0x00,0x00}  /* '~' */
 };
 
-/* A teljes VGA allapot mentese: szoveges memoria + regiszterek + DAC paletta.
-   BSS-ben ~9 KB; grafikus modbol valo kilepeskor ezt visszatoltjuk, igy nincs
-   szukseg BIOS-ra a szoveges mod visszaallitasahoz. */
+/* A teljes VGA allapot mentese: szoveges memoria + 2. sikbeli betukeszlet +
+   regiszterek + DAC paletta + kurzor. Grafikus modbol valo kilepeskor ezt
+   visszatoltjuk, igy nincs szukseg BIOS-ra a szoveges mod visszaallitasahoz. */
 #ifndef MINIOS_HOST
+#define FONT_BYTES (16 * 1024)             /* 512 glifa * 32 bajt (8x16) */
+#define PLANE2_MEM ((volatile u8 *)0xA0000u)
 static u16 saved_text[VGA_CELLS];
+static u8  saved_font[FONT_BYTES];
 static u8  saved_misc;
 static u8  saved_seq[5];
 static u8  saved_crtc[25];
@@ -172,6 +176,7 @@ static u8  saved_gc[9];
 static u8  saved_ac[20];
 static u8  saved_dac[256 * 3];
 static struct scr_state saved_scr;
+static struct vga_cursor_state saved_cursor;
 
 static void crtc_unlock(void) {
     outb(CRTC_A, 0x11);
@@ -180,6 +185,42 @@ static void crtc_unlock(void) {
 }
 
 static void ac_reset(void) { (void)inb(INPUT_1); }
+
+/* A 2. VRAM-sik (betukeszlet) elerese 0xA0000-n: odd/even es chain4 kikapcsolasa,
+   csak a 2. sik engedelyezese, read mode 0, 64 KB-os ablak. */
+static void plane2_font_select(u8 misc) {
+    outb(MISC_W, (u8)((misc & ~0x0Cu) | 0x04u));
+    outb(SEQ_A, 4); outb(SEQ_D, 0x06);
+    outb(SEQ_A, 2); outb(SEQ_D, 0x04);
+    outb(GC_A, 4);  outb(GC_D, 0x02);
+    outb(GC_A, 5);  outb(GC_D, 0x00);
+    outb(GC_A, 6);  outb(GC_D, 0x04);
+}
+
+static void plane2_font_save_restore(u8 *dst) {
+    u32 f = irq_lock();
+    u8 misc = inb(MISC_R);
+    u8 seq2, seq4, gc4, gc5, gc6;
+    outb(SEQ_A, 2); seq2 = inb(SEQ_D);
+    outb(SEQ_A, 4); seq4 = inb(SEQ_D);
+    outb(GC_A, 4);  gc4  = inb(GC_D);
+    outb(GC_A, 5);  gc5  = inb(GC_D);
+    outb(GC_A, 6);  gc6  = inb(GC_D);
+
+    plane2_font_select(misc);
+    for (int i = 0; i < FONT_BYTES; i++) {
+        if (dst) saved_font[i] = PLANE2_MEM[i];
+        else     PLANE2_MEM[i] = saved_font[i];
+    }
+
+    outb(SEQ_A, 2); outb(SEQ_D, seq2);
+    outb(SEQ_A, 4); outb(SEQ_D, seq4);
+    outb(GC_A, 4);  outb(GC_D, gc4);
+    outb(GC_A, 5);  outb(GC_D, gc5);
+    outb(GC_A, 6);  outb(GC_D, gc6);
+    outb(MISC_W, misc);
+    irq_unlock(f);
+}
 #endif
 
 static int gfx_active = 0;
@@ -192,15 +233,21 @@ static void vga_save_state(void) {
     for (int i = 0; i < 5; i++)  { outb(SEQ_A, (u8)i);  saved_seq[i]  = inb(SEQ_D); }
     for (int i = 0; i < 25; i++) { outb(CRTC_A, (u8)i); saved_crtc[i] = inb(CRTC_D); }
     for (int i = 0; i < 9; i++)  { outb(GC_A, (u8)i);   saved_gc[i]   = inb(GC_D); }
-    ac_reset();
+    /* Az AC olvasasa (0x3C1) nem billenti a flip-flopot, csak az indexiras:
+       minden index elott resetelni kell, kulonben paratlan indexek adatnak
+       ertelmezodnek es felulirjak az elo palettat. */
     for (int i = 0; i < 20; i++) {
+        ac_reset();
         outb(AC_W, (u8)i);
         saved_ac[i] = inb(AC_R);
     }
+    ac_reset();
     outb(AC_W, 0x20);
     outb(DAC_R, 0);
     for (int i = 0; i < 256 * 3; i++) saved_dac[i] = inb(DAC_D);
     vga_text_save(saved_text);
+    plane2_font_save_restore(saved_font);   /* 2. sik: betukeszlet */
+    vga_cursor_save(&saved_cursor);
     scr_save_state(&saved_scr);
 #endif
 }
@@ -214,12 +261,14 @@ static void vga_restore_state(void) {
     for (int i = 0; i < 9; i++)  { outb(GC_A, (u8)i);   outb(GC_D, saved_gc[i]); }
     ac_reset();
     for (int i = 0; i < 20; i++) { outb(AC_W, (u8)i); outb(AC_W, saved_ac[i]); }
+    ac_reset();
     outb(AC_W, 0x20);                       /* paletta es kijelzés engedelyezese */
     outb(DAC_W, 0);
     for (int i = 0; i < 256 * 3; i++) outb(DAC_D, saved_dac[i]);
+    plane2_font_save_restore(0);            /* betukeszlet vissza, majd SEQ/GC visszaallitasa */
     vga_text_restore(saved_text);
-    scr_restore_state(&saved_scr);
-    vga_cursor_sync();
+    vga_cursor_restore(&saved_cursor);      /* szoftveres + HW kurzor, rejtett allapottal */
+    scr_restore_state(&saved_scr);          /* cur_row/col a vga.c kurzorabol */
 #endif
 }
 
@@ -227,13 +276,18 @@ static void vga_load_mode13(void) {
 #ifndef MINIOS_HOST
     u32 f = irq_lock();
     crtc_unlock();
+    /* Szinkron sequencer reset a MISC/SEQ modvaltas alatt, nehogy a VRAM
+       koztes allapotban iródjon. */
+    outb(SEQ_A, 0x00); outb(SEQ_D, 0x01);
     outb(MISC_W, mode13_misc);
-    for (int i = 0; i < 5; i++)  { outb(SEQ_A, (u8)i);  outb(SEQ_D, mode13_seq[i]); }
+    for (int i = 1; i < 5; i++) { outb(SEQ_A, (u8)i); outb(SEQ_D, mode13_seq[i]); }
     for (int i = 0; i < 25; i++) { outb(CRTC_A, (u8)i); outb(CRTC_D, mode13_crtc[i]); }
     for (int i = 0; i < 9; i++)  { outb(GC_A, (u8)i);   outb(GC_D, mode13_gc[i]); }
     ac_reset();
     for (int i = 0; i < 20; i++) { outb(AC_W, (u8)i); outb(AC_W, mode13_ac[i]); }
+    ac_reset();
     outb(AC_W, 0x20);
+    outb(SEQ_A, 0x00); outb(SEQ_D, mode13_seq[0]);      /* 0x03: reset feloldasa */
 
     /* 0..15: EGA; 16..231: 6x6x6 szinkocka; 232..255: szurke skala */
     outb(DAC_W, 0);
@@ -419,12 +473,12 @@ void video_text(int x, int y, const char *s, u8 c) {
         if (ch < 0x20 || ch > 0x7E) ch = '?';
         const u8 *g = font5x7[ch - 0x20];
         for (int row = 0; row < 7; row++) {
-            int py = y + row;
+            long long py = (long long)y + row;
             if (py < 0 || py >= VIDEO_HEIGHT) continue;
             for (int col = 0; col < 5; col++) {
                 long long px = (long long)x + col;
                 if (px < 0 || px >= VIDEO_WIDTH) continue;
-                if (g[row] & (1u << (4 - col))) VIDEO_FB[py * VIDEO_WIDTH + (int)px] = c;
+                if (g[row] & (1u << (4 - col))) VIDEO_FB[(int)py * VIDEO_WIDTH + (int)px] = c;
             }
         }
     }

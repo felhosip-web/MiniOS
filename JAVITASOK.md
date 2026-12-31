@@ -186,8 +186,9 @@
   szinkronizalja (rejtett kurzor eseten is); `vga_put_at` szinten `vga_begin()`-t hasznal
   `irq_lock()` helyett. A `scr_scroll` tobb nem engedi el kozben a zarolast (`scr_scroll_locked`),
   igy a gorgetes kozben nem csuszhat be masik folyamat; uj `scr_save_state()`/`scr_restore_state()`
-  es `vga_text_save()`/`vga_text_restore()`/`vga_cursor_sync()` a grafikus modbol valo
-  visszatereshez.
+  es `vga_text_save()`/`vga_text_restore()`/`vga_cursor_save()`/`vga_cursor_restore()`/
+  `vga_cursor_pos()` a grafikus modbol valo visszatereshez (a kurzor szoftveres allapota
+  rejtett kurzor eseten is megmarad).
 - **VGA 13h grafikus vezerlo** (`drivers/video.c`, `drivers/video.h`): 320x200 / 256 szin,
   BIOS-hivas nelkul kozvetlenül a VGA regiszterekbol beallitott modus, 0xA0000 linearis
   framebuffer, 16 EGA + 6x6x6 RGB + szurke paletta, 5x7 bitmap font. Primitvek:

@@ -29,7 +29,7 @@ gcc -std=gnu11 -w -O1 -fsanitize=undefined -DMINIOS_HOST $D -Istub -I$S t_syscal
 /tmp/minios_t_syscall
 echo "== VGA 13h grafika (primitvek, levagas, fuzz, bootinfo ABI) =="
 gcc -std=gnu11 -w -O1 -fsanitize=address,undefined -DMINIOS_HOST -I$S t_video.c $S/drivers/video.c -o /tmp/minios_t_video
-/tmp/minios_t_video | tail -1
+/tmp/minios_t_video > /tmp/minios_t_video.out; r=$?; tail -1 /tmp/minios_t_video.out; [ $r -eq 0 ]
 echo "== MonFS fsck: teljes konyvtarfa, hibabeinjektalas, fuzz, aramkimaradas a javitas kozben =="
 gcc -std=gnu11 -w -O1 -fsanitize=address,undefined -DFSCK_PAGE_LINES=1000000 $D -Istub -I$S t_fsck.c $S/kernel/monfsck.c $S/kernel/monfs.c $S/lib/kstring.c $S/lib/kmem.c -o /tmp/minios_t_fsck
 /tmp/minios_t_fsck

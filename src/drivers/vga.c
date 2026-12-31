@@ -109,22 +109,33 @@ void vga_text_restore(const u16 *in) {
     if (!in) return;
     u32 f = vga_begin();
     for (int i = 0; i < VGA_CELLS; i++) VGA_MEM[i] = in[i];
-    cursor = 0;
-    if (cur_shape != VGA_CURSOR_HIDDEN) {
-        crtc_write(14, 0);
-        crtc_write(15, 0);
-    }
     vga_end(f);
 }
 
-/* A CRTC-ben levo kurzorpozicio utan szinkronizaljuk a szoftveres Allapotot
-   (pl. grafikus modbol visszateres utan). */
-void vga_cursor_sync(void) {
-    u16 pos = vga_hw_get_cursor_pos();
-    if (pos >= VGA_CELLS) pos = VGA_CELLS - 1;
+/* A kurzor szoftveres allapatanak mentese/visszaallitasa: rejtett kurzornal a
+   CRTC a VGA_CELLS jelzot tartja, ezert a poziciot nem a CRTC-bol olvassuk. */
+void vga_cursor_save(struct vga_cursor_state *st) {
+    if (!st) return;
     u32 f = vga_begin();
-    cursor = pos;
+    st->pos = cursor;
+    st->shape = cur_shape;
     vga_end(f);
+}
+
+void vga_cursor_restore(const struct vga_cursor_state *st) {
+    if (!st) return;
+    u32 f = vga_begin();
+    cursor = st->pos;
+    cur_shape = st->shape;
+    vga_hw_set_cursor_shape(cur_shape);
+    vga_end(f);
+}
+
+u16 vga_cursor_pos(void) {
+    u32 f = vga_begin();
+    u16 pos = cursor;
+    vga_end(f);
+    return pos;
 }
 
 /* A sima irq_lock nem ved a preemptiv taskvaltas ellen (task_switch masik task vermere valt,

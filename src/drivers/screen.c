@@ -127,8 +127,11 @@ void scr_restore_state(const struct scr_state *st) {
     if (!st) return;
     u32 f = vga_begin();
     cur_attr = st->attr;
-    cur_row = st->row;
-    cur_col = st->col;
+    /* A vga.c szoftveres kurzora az iranyado (kprintf/vga_putc/scr_* is mozgatja). */
+    u16 pos = vga_cursor_pos();
+    if (pos >= VGA_CELLS) pos = VGA_CELLS - 1;
+    cur_row = pos / SCR_COLS;
+    cur_col = pos % SCR_COLS;
     cur_shape = st->shape;
     scroll_top = st->scroll_top;
     scroll_bottom = st->scroll_bottom;

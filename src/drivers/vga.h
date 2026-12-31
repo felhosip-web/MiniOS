@@ -32,6 +32,11 @@ enum vga_cursor_shape {
     VGA_CURSOR_BLOCK     = 2,
 };
 
+struct vga_cursor_state {
+    u16 pos;                          /* szoftveres kurzorcella (rejtett allapotban is ervenyes) */
+    enum vga_cursor_shape shape;
+};
+
 static inline u8 vga_attr(u8 fg, u8 bg) {
     return (u8)(((bg & 0x0F) << 4) | (fg & 0x0F));
 }
@@ -49,7 +54,9 @@ void vga_hw_enable_16_bg(int enable);
 
 void vga_text_save(u16 *out);
 void vga_text_restore(const u16 *in);
-void vga_cursor_sync(void);
+void vga_cursor_save(struct vga_cursor_state *st);
+void vga_cursor_restore(const struct vga_cursor_state *st);
+u16  vga_cursor_pos(void);
 
 void vga_clear(void);
 u32  vga_begin(void);                  /* konzol-kritikus szakasz kezdete (IRQ + preemptcio tilt) */

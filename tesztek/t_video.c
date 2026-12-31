@@ -113,6 +113,12 @@ int main(void) {
     CHECK(at(319, 30) == V_RED, "video_text jobb szel vágása");
     video_text(0, 195, "\x80", V_LBLUE);
     CHECK(at(1, 195) == V_LBLUE, "video_text nem ASCII -> '?'");
+    video_clear(V_BLACK);
+    video_text(0, 2147483647, "A", V_WHITE);
+    video_text(0, (-2147483647 - 1), "A", V_WHITE);
+    video_text(2147483647, 10, "A", V_WHITE);
+    CHECK(at(0, 0) == V_BLACK && at(10, 10) == V_BLACK,
+          "video_text szelsoseges y/x nem rajzol es nem csordul tul");
 
     /* Determinista fuzz: szeles/szello koordinatak, ASan/UBSan alatt a tombhatar
        tulirasa azonnal kiderulne. */

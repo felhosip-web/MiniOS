@@ -35,7 +35,7 @@ struct e820_entry { u32 base_lo, base_hi, len_lo, len_hi, type, attr; } __attrib
 struct bootinfo_video {
     u16 mode;           /* BIOS aktualis videomodus (INT 10h/AH=0Fh, AL) */
     u16 cols;           /* szoveges oszlopok (AH) */
-    u16 rows;           /* szoveges sorok (BDA 0x440) */
+    u16 rows;           /* szoveges sorok (BDA 0x484, rows-1) */
     u8  has_vga;        /* VGA BIOS jelen (INT 10h/AX=1A00h) */
     u8  pad;
 } __attribute__((packed));

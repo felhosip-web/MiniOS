@@ -29,8 +29,14 @@ build/boot/stage1.bin: src/boot/stage1.S Makefile
 	ld -m elf_i386 -Ttext=0x7C00 --oformat binary -o $@ build/boot/stage1.o
 	@test $$(stat -c %s $@) -eq 512 || { echo "HIBA: a stage1 nem pontosan 512 bajt"; exit 1; }
 
-# A stage2 NASM-mal epul.
-build/boot/%.bin: src/boot/%.asm Makefile
+# A stage2 NASM-mal epul. A GFXBOOT valtozasat kulon jelzofajl koveti,
+# mert a make valtozo valtozasa onmagaban nem invalidalja a celpontot.
+build/.gfxboot_$(GFXBOOT):
+	@mkdir -p build
+	@rm -f build/.gfxboot_0 build/.gfxboot_1
+	@touch $@
+
+build/boot/%.bin: src/boot/%.asm Makefile build/.gfxboot_$(GFXBOOT)
 	@mkdir -p $(dir $@)
 	nasm -f bin $(NASMFLAGS) -DSECTORS=$(SECTORS) $< -o $@
 

@@ -251,11 +251,17 @@ synth_e820_finish:
 ; Video-informacio a valos modbol: BIOS-modus, oszlop/sor szam, VGA jelenlet,
 ; valamint a GFXBOOT kapcsolo (stage2 utolso bajtja = 'G' -> indulaskor grafika).
 detect_video:
+    ; a video blokk (0x320..0x327, 8 bajt) teljes nullazasa, hogy a 16 bites
+    ; mezok felso bajtja es a has_vga/pad is ismert erteku legyen
+    mov di, BOOTINFO_ADDR + 0x320
+    xor ax, ax
+    mov cx, 4                       ; 4 szo = 8 bajt
+    rep stosw
     mov ah, 0x0F
     int 0x10                        ; AL = modus, AH = oszlop, BH = aktualis lap
     mov [BOOTINFO_ADDR + 0x320], al ; video.mode
     mov [BOOTINFO_ADDR + 0x322], ah ; video.cols
-    mov bl, [0x0440]                ; BDA: sorok szama - 1
+    mov bl, [0x0484]                ; BDA: sorok szama - 1 (40:84)
     inc bl
     mov [BOOTINFO_ADDR + 0x324], bl ; video.rows
     mov ax, 0x1A00
@@ -313,6 +319,7 @@ pm_start:
     hlt
     jmp .halt
 
+times 0x3FF - ($ - $$) db 0         ; rogzitett hely: a stage2 utolso bajtja
 gfxboot_flag:
 %ifdef GFXBOOT
     db 0x47                         ; 'G': grafikus modban indul (BOOTINFO_FLAG_GFXBOOT)
