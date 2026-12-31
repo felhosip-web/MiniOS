@@ -4,6 +4,10 @@ CFLAGS   = -m32 -ffreestanding -fno-pie -fno-stack-protector \
            -mgeneral-regs-only -O2 -Wall -Isrc -MMD -MP
 
 SECTORS   = 240
+# GFXBOOT=1: stage2 beallitja a BOOTINFO_FLAG_GFXBOOT jelzetet, igy a kernel
+# indulaskor egybol a 320x200/256 szines grafikus kepernyon indit (ESC: vissza).
+GFXBOOT   ?= 0
+NASMFLAGS = $(if $(filter 1,$(GFXBOOT)),-DGFXBOOT=1,)
 MAXKERNEL = $(shell echo $$(( ($(SECTORS) - 2) * 512 )))
 
 SRCS     := $(sort $(wildcard src/*/*.c))
@@ -28,7 +32,7 @@ build/boot/stage1.bin: src/boot/stage1.S Makefile
 # A stage2 NASM-mal epul.
 build/boot/%.bin: src/boot/%.asm Makefile
 	@mkdir -p $(dir $@)
-	nasm -f bin -DSECTORS=$(SECTORS) $< -o $@
+	nasm -f bin $(NASMFLAGS) -DSECTORS=$(SECTORS) $< -o $@
 
 build/%.o: src/%.c
 	@mkdir -p $(dir $@)

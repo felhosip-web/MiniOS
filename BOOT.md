@@ -19,8 +19,15 @@ hatart mindig atlepne. Ezert a stage1 **darabonkent** tolt:
 
 ## Stage2 (valos mod -> vedett mod)
 - `cld` + szegmensek + ideiglenes verem beallitasa; a BIOS `DL` (boot drive) megorzese.
-- **Bootinfo** (`0x5000`, `kernel/bootinfo.h`): magic+verzio, boot_drive, memoria-informacio, E820 tabla (max 32).
+- **Bootinfo** (`0x5000`, `kernel/bootinfo.h`): magic+verzio (v2), boot_drive, memoria-informacio,
+  E820 tabla (max 32, `0x20..0x31F`), majd `0x320`-nal `bootinfo_video` (BIOS videomodus,
+  oszlopok, sorok, VGA jelenlet) és `BOOTINFO_FLAG_VIDEO` / `BOOTINFO_FLAG_GFXBOOT`.
+  A regi 0..0x31F elrendezes valtozatlan, a kernel v1 bootinfot is elfogad.
   Stabil ABI: kesobbi EFI/64 bites boot ut is kitoltheti ugyanezt a blokkot.
+- **Grafikus inditas**: `make GFXBOOT=1` a stage2 utolso bajtjaba `G`-t ir, amire a stage2
+  beallitja a `BOOTINFO_FLAG_GFXBOOT` jelzetet; a kernel a shell elott egybol a
+  320x200/256 szines VGA 13h demo-kepernyon indul (ESC/q: vissza a szoveges shellbe).
+  Ugyanez elerheto a csatolt lemez `/etc/autostart` fajlaba irt `grafika` sorral is.
 - **Memoria-felismeres**: E820 (`int 15h/E820`) eloszor; ha nincs, fallback `E801h`, majd `88h`. Fallback eseten
   a stage2 szintetikus, E820-kompatibilis bejegyzeseket is gyart (1M alatt + 1M felett), hogy a PMM-nek egységes bemenete legyen.
 - GDT, PE bit, `jmp CODE_SEG:pm_start`, `ESP=0x90000`, majd `call 0x8200`.
@@ -33,4 +40,8 @@ Elrontott valtozatok (nagy darab, DMA-hatar-kezeles nelkul, savhatar-kezeles nel
 Extra: a stage2 'M2' magic-ellenorzes (rossz kepre megall) es a stage2.bin sanity (meret/magic), ha elerheto `nasm`.
 Fontos: ez emulator + BIOS-modell, nem valodi BIOS; a QEMU-s / valodi gepes inditas tovabbra is a te probad.
 
-Fordítas: `make` (a stage1-hez `as`+`ld`, a stage2-hoz `nasm`). SECTORS legfeljebb 900.
+Ellenorzes: `python3 tesztek/t_stage2.py src/boot/stage2.asm` a GFXBOOT kapcsolot, a verziot
+és a video-mezok cimet ellenorzi a tenyleges NASM-kodbol.
+
+Fordítas: `make` (a stage1-hez `as`+`ld`, a stage2-hoz `nasm`), `make GFXBOOT=1` grafikus
+inditashoz. SECTORS legfeljebb 900.

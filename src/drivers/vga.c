@@ -97,6 +97,36 @@ void vga_hw_init(void) {
     vga_hw_set_cursor_pos(0);
 }
 
+/* A szoveges kepernyo 4000 cellajanak mentese/visszaallitasa (grafikus mod elott/utana). */
+void vga_text_save(u16 *out) {
+    if (!out) return;
+    u32 f = vga_begin();
+    for (int i = 0; i < VGA_CELLS; i++) out[i] = VGA_MEM[i];
+    vga_end(f);
+}
+
+void vga_text_restore(const u16 *in) {
+    if (!in) return;
+    u32 f = vga_begin();
+    for (int i = 0; i < VGA_CELLS; i++) VGA_MEM[i] = in[i];
+    cursor = 0;
+    if (cur_shape != VGA_CURSOR_HIDDEN) {
+        crtc_write(14, 0);
+        crtc_write(15, 0);
+    }
+    vga_end(f);
+}
+
+/* A CRTC-ben levo kurzorpozicio utan szinkronizaljuk a szoftveres Allapotot
+   (pl. grafikus modbol visszateres utan). */
+void vga_cursor_sync(void) {
+    u16 pos = vga_hw_get_cursor_pos();
+    if (pos >= VGA_CELLS) pos = VGA_CELLS - 1;
+    u32 f = vga_begin();
+    cursor = pos;
+    vga_end(f);
+}
+
 /* A sima irq_lock nem ved a preemptiv taskvaltas ellen (task_switch masik task vermere valt,
    aflags visszaallitasakor a masik task EFLAGS-e kerul vissza), ezert a konzol kritikus
    szakaszban a preemptciot is tiltjuk. */
@@ -165,9 +195,9 @@ void vga_print_hex(u32 v) {
 
 void vga_put_at(int col, int row, char c, u8 attr) {
     if (col < 0 || col >= VGA_COLS || row < 0 || row >= VGA_ROWS) return;
-    u32 f = irq_lock();
+    u32 f = vga_begin();
     VGA_MEM[row * VGA_COLS + col] = vga_cell(c, attr);
-    irq_unlock(f);
+    vga_end(f);
 }
 
 MODULE(1, "vga", "VGA/CRTC hardveres szoveges vezerlo", vga_hw_init);

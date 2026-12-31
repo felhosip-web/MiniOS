@@ -8,7 +8,18 @@
 #define SCR_COLS VGA_COLS
 #define SCR_ROWS VGA_ROWS
 
+struct scr_state {
+    u8  attr;
+    int row, col;
+    enum vga_cursor_shape shape;
+    int scroll_top, scroll_bottom;
+    u8  attr_stack[8];
+    int attr_sp;
+};
+
 void scr_init(void);
+void scr_save_state(struct scr_state *st);
+void scr_restore_state(const struct scr_state *st);
 void scr_clear(u8 attr);
 
 void scr_set_attr(u8 attr);

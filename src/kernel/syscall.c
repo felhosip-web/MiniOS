@@ -6,6 +6,7 @@
 #include "kernel/monfs.h"
 #include "drivers/pit.h"
 #include "drivers/vga.h"
+#include "drivers/video.h"
 #include "drivers/keyboard.h"
 #include "lib/kstring.h"
 #include "lib/kprintf.h"
@@ -194,6 +195,39 @@ static int sys_close(struct process *p, int fd) {
     return 0;
 }
 
+/* ---------- grafikus rendszerhivasok (320x200 / 256 szin) ----------
+   A grafikus modot csak az eloter folyamat foglalhatja el; a rajzolasi hivasok
+   a tulajdonoshoz kottak, igy egy hatterfolyamat nem ronthatja el a kepernyot.
+   A tulajdonos kilepesekor a kernel visszaallitja a szoveges konzolt. */
+static int video_owner_check(struct process *p) {
+    if (video_mode() != VIDEO_MODE_GFX) return -E_INVAL;
+    if (video_owner() != p->pid) return -E_PERM;
+    return 0;
+}
+
+static int sys_video_enter(struct process *p) {
+    if (!proc_is_foreground(p)) return -E_PERM;
+    if (video_mode() == VIDEO_MODE_GFX)
+        return video_owner() == p->pid ? 0 : -E_PERM;
+    video_enter();
+    video_set_owner(p->pid);
+    return 0;
+}
+
+static int sys_video_exit(struct process *p) {
+    if (video_owner_check(p) != 0) return -E_PERM;
+    video_exit();
+    return 0;
+}
+
+static int sys_video_text(struct process *p, int x, int y, u32 upath, u8 color) {
+    char buf[256];
+    int n = strncpy_from_user(buf, &p->as, upath, sizeof(buf));
+    if (n < 0) return n;
+    video_text(x, y, buf, color);
+    return 0;
+}
+
 u32 syscall_dispatch(struct syscall_regs *r) {
 #ifndef MINIOS_HOST
     __asm__ volatile("sti");                              /* a hivas kozben is lehet preempcio */
@@ -224,6 +258,22 @@ u32 syscall_dispatch(struct syscall_regs *r) {
     }
     case SYS_YIELD:  task_yield(); ret = 0; break;
     case SYS_UPTIME: ret = (int)pit_uptime_ms(); break;
+    case SYS_VIDEO_INFO:  ret = (int)((video_boot_mode() << 16) | (u16)video_mode()); break;
+    case SYS_VIDEO_ENTER: ret = sys_video_enter(p); break;
+    case SYS_VIDEO_EXIT:  ret = sys_video_exit(p); break;
+    case SYS_VIDEO_CLEAR: ret = video_owner_check(p);
+                          if (ret == 0) { video_clear((u8)r->ebx); ret = 0; } break;
+    case SYS_VIDEO_PIXEL: ret = video_owner_check(p);
+                          if (ret == 0) { video_pixel((int)r->ebx, (int)r->ecx, (u8)r->edx); ret = 0; } break;
+    case SYS_VIDEO_LINE:  ret = video_owner_check(p);
+                          if (ret == 0) { video_line((int)r->ebx, (int)r->ecx,
+                                                     (int)r->edx, (int)r->esi, (u8)r->edi); ret = 0; } break;
+    case SYS_VIDEO_RECT:  ret = video_owner_check(p);
+                          if (ret == 0) { video_rect((int)r->ebx, (int)r->ecx,
+                                                     (int)r->edx, (int)r->esi, (u8)r->edi); ret = 0; } break;
+    case SYS_VIDEO_TEXT:  ret = video_owner_check(p);
+                          if (ret == 0) ret = sys_video_text(p, (int)r->ebx, (int)r->ecx,
+                                                             r->edx, (u8)r->esi); break;
     default:         ret = -E_NOSYS; break;
     }
 

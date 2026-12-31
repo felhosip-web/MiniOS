@@ -16,17 +16,17 @@ static enum vga_cursor_shape cur_shape = VGA_CURSOR_UNDERLINE;
 static int scroll_top = 0;
 static int scroll_bottom = SCR_ROWS - 1;
 
+/* Kurzor szinkronizalsa: akkor is frissitjuk a vga.c szoftveres kurzorat, ha a
+   kurzor rejtett, igy `kprintf` es `scr_*` soha nem kerulnek szinkronbol. */
 static void sync_cursor_locked(void) {
-    if (cur_shape == VGA_CURSOR_HIDDEN) return;
-    u16 pos = (u16)(cur_row * SCR_COLS + cur_col);
-    vga_hw_set_cursor_pos(pos);
+    vga_hw_set_cursor_pos((u16)(cur_row * SCR_COLS + cur_col));
 }
 
 void scr_set_attr(u8 attr) {
-    u32 f = irq_lock();
+    u32 f = vga_begin();
     cur_attr = attr;
     vga_set_color(attr);
-    irq_unlock(f);
+    vga_end(f);
 }
 
 u8 scr_get_attr(void) {
@@ -34,34 +34,32 @@ u8 scr_get_attr(void) {
 }
 
 void scr_push_attr(u8 attr) {
-    u32 f = irq_lock();
+    u32 f = vga_begin();
     if (attr_sp < ATTR_STACK_MAX) attr_stack[attr_sp++] = cur_attr;
     cur_attr = attr;
     vga_set_color(attr);
-    irq_unlock(f);
+    vga_end(f);
 }
 
 void scr_pop_attr(void) {
-    u32 f = irq_lock();
+    u32 f = vga_begin();
     if (attr_sp > 0) {
         cur_attr = attr_stack[--attr_sp];
         vga_set_color(cur_attr);
     }
-    irq_unlock(f);
+    vga_end(f);
 }
 
 void scr_set_cursor_shape(enum vga_cursor_shape shape) {
-    u32 f = irq_lock();
+    u32 f = vga_begin();
     cur_shape = shape;
     vga_hw_set_cursor_shape(shape);
-    if (shape != VGA_CURSOR_HIDDEN) {
-        vga_hw_set_cursor_pos((u16)(cur_row * SCR_COLS + cur_col));
-    }
-    irq_unlock(f);
+    sync_cursor_locked();
+    vga_end(f);
 }
 
 void scr_set_scroll_region(int top_row, int bottom_row) {
-    u32 f = irq_lock();
+    u32 f = vga_begin();
     if (top_row < 0) top_row = 0;
     if (bottom_row >= SCR_ROWS) bottom_row = SCR_ROWS - 1;
     if (top_row <= bottom_row) {
@@ -71,16 +69,15 @@ void scr_set_scroll_region(int top_row, int bottom_row) {
         if (cur_row > scroll_bottom) cur_row = scroll_bottom;
         sync_cursor_locked();
     }
-    irq_unlock(f);
+    vga_end(f);
 }
 
 void scr_reset_scroll_region(void) {
     scr_set_scroll_region(0, SCR_ROWS - 1);
 }
 
-void scr_scroll(int lines) {
-    if (lines <= 0) return;
-    u32 f = irq_lock();
+/* A hivas feltetelezi, hogy vga_begin() (IRQ + preemptcio tilt) aktiv. */
+static void scr_scroll_locked(int lines) {
     int span = scroll_bottom - scroll_top + 1;
     u16 blank = vga_cell(' ', cur_attr);
 
@@ -103,11 +100,50 @@ void scr_scroll(int lines) {
         }
     }
     sync_cursor_locked();
-    irq_unlock(f);
+}
+
+void scr_scroll(int lines) {
+    if (lines <= 0) return;
+    u32 f = vga_begin();
+    scr_scroll_locked(lines);
+    vga_end(f);
+}
+
+void scr_save_state(struct scr_state *st) {
+    if (!st) return;
+    u32 f = vga_begin();
+    st->attr = cur_attr;
+    st->row = cur_row;
+    st->col = cur_col;
+    st->shape = cur_shape;
+    st->scroll_top = scroll_top;
+    st->scroll_bottom = scroll_bottom;
+    st->attr_sp = attr_sp;
+    for (int i = 0; i < ATTR_STACK_MAX; i++) st->attr_stack[i] = attr_stack[i];
+    vga_end(f);
+}
+
+void scr_restore_state(const struct scr_state *st) {
+    if (!st) return;
+    u32 f = vga_begin();
+    cur_attr = st->attr;
+    cur_row = st->row;
+    cur_col = st->col;
+    cur_shape = st->shape;
+    scroll_top = st->scroll_top;
+    scroll_bottom = st->scroll_bottom;
+    attr_sp = st->attr_sp;
+    if (attr_sp > ATTR_STACK_MAX) attr_sp = ATTR_STACK_MAX;
+    if (attr_sp < 0) attr_sp = 0;
+    for (int i = 0; i < ATTR_STACK_MAX; i++) attr_stack[i] = st->attr_stack[i];
+    vga_set_color(cur_attr);
+    vga_hw_set_cursor_shape(cur_shape);
+    sync_cursor_locked();
+    vga_end(f);
 }
 
 void scr_clear(u8 attr) {
-    u32 f = irq_lock();
+    u32 f = vga_begin();
     cur_attr = attr;
     vga_set_color(attr);
     u16 blank = vga_cell(' ', cur_attr);
@@ -117,11 +153,11 @@ void scr_clear(u8 attr) {
     cur_row = scroll_top;
     cur_col = 0;
     sync_cursor_locked();
-    irq_unlock(f);
+    vga_end(f);
 }
 
 void scr_set_cursor(int row, int col) {
-    u32 f = irq_lock();
+    u32 f = vga_begin();
     if (row < 0) row = 0;
     if (row >= SCR_ROWS) row = SCR_ROWS - 1;
     if (col < 0) col = 0;
@@ -129,33 +165,33 @@ void scr_set_cursor(int row, int col) {
     cur_row = row;
     cur_col = col;
     sync_cursor_locked();
-    irq_unlock(f);
+    vga_end(f);
 }
 
 void scr_get_cursor(int *row, int *col) {
-    u32 f = irq_lock();
+    u32 f = vga_begin();
     if (row) *row = cur_row;
     if (col) *col = cur_col;
-    irq_unlock(f);
+    vga_end(f);
 }
 
 void scr_putc_at(int row, int col, char c, u8 attr) {
     if (row < 0 || row >= SCR_ROWS || col < 0 || col >= SCR_COLS) return;
-    u32 f = irq_lock();
+    u32 f = vga_begin();
     VGA_MEM[row * SCR_COLS + col] = vga_cell(c, attr);
-    irq_unlock(f);
+    vga_end(f);
 }
 
 void scr_puts_at(int row, int col, const char *s, u8 attr) {
     if (!s || row < 0 || row >= SCR_ROWS) return;
-    u32 f = irq_lock();
+    u32 f = vga_begin();
     int c = col;
     while (*s && c < SCR_COLS) {
         if (c >= 0) VGA_MEM[row * SCR_COLS + c] = vga_cell(*s, attr);
         s++;
         c++;
     }
-    irq_unlock(f);
+    vga_end(f);
 }
 
 void scr_printf_at(int row, int col, u8 attr, const char *fmt, ...) {
@@ -175,7 +211,8 @@ void scr_printf_at(int row, int col, u8 attr, const char *fmt, ...) {
 }
 
 void scr_putc(char c) {
-    u32 f = irq_lock();
+    u32 f = vga_begin();
+    if (cur_row < scroll_top) cur_row = scroll_top;
     if (c == '\n') {
         cur_col = 0;
         cur_row++;
@@ -196,7 +233,6 @@ void scr_putc(char c) {
         }
         VGA_MEM[cur_row * SCR_COLS + cur_col] = vga_cell(' ', cur_attr);
     } else {
-        if (cur_row < scroll_top) cur_row = scroll_top;
         VGA_MEM[cur_row * SCR_COLS + cur_col] = vga_cell(c, cur_attr);
         cur_col++;
         if (cur_col >= SCR_COLS) {
@@ -207,14 +243,12 @@ void scr_putc(char c) {
 
     if (cur_row > scroll_bottom) {
         int diff = cur_row - scroll_bottom;
-        irq_unlock(f);
-        scr_scroll(diff);
-        f = irq_lock();
+        scr_scroll_locked(diff);       /* a zarolast vegig tartjuk: nem csuszhat be masik task */
         cur_row = scroll_bottom;
     }
 
     sync_cursor_locked();
-    irq_unlock(f);
+    vga_end(f);
 }
 
 void scr_puts(const char *s) {

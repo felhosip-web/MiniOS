@@ -27,6 +27,9 @@ gcc -std=gnu11 -w -O1 -fsanitize=undefined -DMINIOS_HOST -I$S t_aspace.c $S/kern
 echo "== rendszerhivasok (vedett utvonalak, pointer-ellenorzes, fd-tabla) =="
 gcc -std=gnu11 -w -O1 -fsanitize=undefined -DMINIOS_HOST $D -Istub -I$S t_syscall.c $S/kernel/syscall.c $S/kernel/aspace.c $S/kernel/uaccess.c $S/kernel/monfs.c $S/lib/kstring.c $S/lib/kmem.c -o /tmp/minios_t_syscall
 /tmp/minios_t_syscall
+echo "== VGA 13h grafika (primitvek, levagas, fuzz, bootinfo ABI) =="
+gcc -std=gnu11 -w -O1 -fsanitize=address,undefined -DMINIOS_HOST -I$S t_video.c $S/drivers/video.c -o /tmp/minios_t_video
+/tmp/minios_t_video | tail -1
 echo "== MonFS fsck: teljes konyvtarfa, hibabeinjektalas, fuzz, aramkimaradas a javitas kozben =="
 gcc -std=gnu11 -w -O1 -fsanitize=address,undefined -DFSCK_PAGE_LINES=1000000 $D -Istub -I$S t_fsck.c $S/kernel/monfsck.c $S/kernel/monfs.c $S/lib/kstring.c $S/lib/kmem.c -o /tmp/minios_t_fsck
 /tmp/minios_t_fsck
@@ -39,11 +42,13 @@ gcc -O0 -o $W/x64 $W/small.c 2>/dev/null                                   # 64 
 printf 'void f(void){}\n' > $W/pie.c; gcc -m32 -ffreestanding -nostdlib -shared -fPIC -o $W/pie32 $W/pie.c   # ET_DYN
 printf 'void _start(void){for(;;);}\n' > $W/low.c; gcc -m32 -ffreestanding -nostdlib -static -fno-pie -Wl,-Ttext=0x08048000 -Wl,-z,max-page-size=4096 -o $W/low $W/low.c
 sh ../tools/mkapp.sh $W/szoszam.elf ../apps/szoszam.c >/dev/null; sh ../tools/mkapp.sh $W/koszon.elf ../apps/koszon.c >/dev/null
+sh ../tools/mkapp.sh $W/rajz.elf ../apps/rajz.c >/dev/null
 head -c 600 $W/szoszam.elf > $W/trunc
 printf 'ez nem program\n' > $W/szoveg
 printf '# indulaskor\nfuttat /app/koszon Anna\nhatter /app/szoszam /etc/autostart\n' > $W/autostart
 $T $IMG mkfs 8 >/dev/null
 $T $IMG put $W/szoszam.elf /app/szoszam >/dev/null;  $T $IMG put $W/koszon.elf /app/koszon >/dev/null
+$T $IMG put $W/rajz.elf /app/rajz >/dev/null
 $T $IMG put $W/hello.elf /bin/hello >/dev/null;      $T $IMG put $W/hiba.elf /app/hello >/dev/null
 $T $IMG put $W/koszon.elf /root.elf >/dev/null;      $T $IMG put $W/szoveg /bin/notelf >/dev/null
 $T $IMG mkdir /app/hello_dir >/dev/null
@@ -59,3 +64,4 @@ gcc -std=gnu11 -w -O1 -fsanitize=undefined -DMINIOS_HOST $D -I../tools/stub -I$S
 /tmp/minios_t_loader $IMG
 echo "== stage1 boot szektor: a tenyleges gepi kod futtatasa szigoru BIOS-modellen (DMA-hatar, savhatar, 127-es korlat, EDD/CHS, ujraprobalkozas) =="
 python3 boot_emu.py ../src/boot/stage1.S /tmp/minios_boot
+python3 t_stage2.py ../src/boot/stage2.asm

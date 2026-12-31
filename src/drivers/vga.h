@@ -47,6 +47,10 @@ void vga_hw_set_cursor_shape(enum vga_cursor_shape shape);
 void vga_hw_set_start_addr(u16 start_cell);
 void vga_hw_enable_16_bg(int enable);
 
+void vga_text_save(u16 *out);
+void vga_text_restore(const u16 *in);
+void vga_cursor_sync(void);
+
 void vga_clear(void);
 u32  vga_begin(void);                  /* konzol-kritikus szakasz kezdete (IRQ + preemptcio tilt) */
 void vga_end(u32 flags);

@@ -3,7 +3,9 @@
 #include "kernel/shell.h"
 #include "kernel/config.h"
 #include "kernel/bootlog.h"
+#include "kernel/bootinfo.h"
 #include "drivers/screen.h"
+#include "drivers/video.h"
 #include "lib/kprintf.h"
 
 extern char bss_begin[], bss_end[];
@@ -23,5 +25,10 @@ void kernel_main(void) {
     __asm__ volatile("sti");
 
     bootlog_ok("shell", "rendszerprompt inditasa");
+    /* GFXBOOT: a stage2 altal atadott jelzetre egybol grafikus kepernyon indulunk;
+       ESC/q utan a szoveges shell folytatodik. */
+    struct bootinfo *bi = bootinfo_get();
+    if (bootinfo_valid(bi) && (bi->flags & BOOTINFO_FLAG_GFXBOOT))
+        video_show_and_wait();
     shell_run();
 }
