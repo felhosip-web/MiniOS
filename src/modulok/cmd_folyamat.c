@@ -39,8 +39,11 @@ static void futtat(const char *arg, int fg) {
     }
     if (!fg) { kprintf("Hatterben elindult: %s (PID %d)\n", argv[0], pid); return; }
 
-    struct proc_exit ex;
-    proc_wait((u32)pid, &ex);                             /* a shell alszik, amig a folyamat kilep */
+    struct proc_exit ex = {0, EXIT_NORMAL, 0, 0, 0};
+    if (proc_wait((u32)pid, &ex) != 0) {                  /* a shell alszik, amig a folyamat kilep */
+        kprintf("[PID %d] a kilepesi allapot nem all rendelkezesre\n", pid);
+        return;
+    }
     if (ex.reason == EXIT_FAULT) {
         vga_set_color(vga_attr(VGA_YELLOW, VGA_BLACK));
         kprintf("[PID %d] %s hibaja: %s", pid, argv[0],

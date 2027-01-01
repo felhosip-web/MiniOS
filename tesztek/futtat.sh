@@ -1,7 +1,7 @@
-#!/bin/sh
+#!/bin/bash
 # MiniOS gazdagepes tesztek (QEMU nelkul): fajlrendszer + naplo, cimter, ELF-betolto,
-# felhasznaloi hozzaferes, rendszerhivasok. Hasznalat: cd tesztek && sh futtat.sh
-set -e
+# felhasznaloi hozzaferes, rendszerhivasok. Hasznalat: cd tesztek && bash futtat.sh
+set -euo pipefail
 D="-Dmemset=km_memset -Dmemcpy=km_memcpy -Dmemcmp=km_memcmp -Dmemmove=km_memmove"
 S=../src
 U=../user

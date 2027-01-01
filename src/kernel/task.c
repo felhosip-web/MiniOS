@@ -208,8 +208,17 @@ void task_sleep_ms(u32 ms) {
     }
 }
 
+void task_mark_dead_current(void) {                       /* irq_lock alatt hivando */
+    struct task *t = &task_table[current];
+    t->wq = 0;
+    t->owner = 0;                                         /* ne maradjon zombi/ujrahasznosított folyamatra mutato */
+    t->state = T_DEAD;
+}
+
 void task_exit(void) {
-    task_table[current].state = T_DEAD;
+    u32 fl = irq_lock();
+    task_mark_dead_current();
+    irq_unlock(fl);
     for (;;) {
         task_yield();
         __asm__ volatile("sti; hlt" ::: "memory");
@@ -223,6 +232,7 @@ int task_kill(u32 pid) {
         if (t->state != T_FREE && t->state != T_DEAD && t->pid == pid) {
             if (i == current) { irq_unlock(fl); task_exit(); }
             t->wq = 0;
+            t->owner = 0;
             t->state = T_DEAD;
             irq_unlock(fl);
             return 0;
