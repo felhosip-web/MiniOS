@@ -48,6 +48,11 @@ jobs:
           cd tesztek
           bash futtat.sh
 
+      - name: QEMU smoke test (boot + multitasking)
+        run: |
+          chmod +x tesztek/qemu_smoke.sh
+          bash tesztek/qemu_smoke.sh build/disk.img
+
       - name: Show build output
         if: always()
         run: |

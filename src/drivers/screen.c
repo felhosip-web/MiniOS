@@ -1,4 +1,5 @@
 #include "drivers/screen.h"
+#include "drivers/serial.h"
 #include "kernel/irq.h"
 #include "lib/kprintf.h"
 
@@ -215,6 +216,7 @@ void scr_printf_at(int row, int col, u8 attr, const char *fmt, ...) {
 
 void scr_putc(char c) {
     u32 f = vga_begin();
+    serial_putc(c);                                       /* soros konzolra is tukrozzuk */
     if (cur_row < scroll_top) cur_row = scroll_top;
     if (c == '\n') {
         cur_col = 0;

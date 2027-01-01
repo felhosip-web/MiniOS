@@ -1,4 +1,5 @@
 #include "drivers/vga.h"
+#include "drivers/serial.h"
 #include "kernel/io.h"
 #include "kernel/irq.h"
 #include "kernel/kit.h"
@@ -165,6 +166,7 @@ void vga_clear(void) {
 
 void vga_putc(char c) {
     u32 f = vga_begin();
+    serial_putc(c);                                       /* soros konzolra is tukrozzuk */
     if (c == '\n') {
         cursor = (cursor / VGA_COLS + 1) * VGA_COLS;
     } else if (c == '\r') {

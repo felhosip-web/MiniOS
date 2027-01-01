@@ -139,8 +139,8 @@ static void proc_task_entry(void *arg) {
 static int alloc_slot(void) {                             /* irq_lock alatt hivando */
     for (int i = 0; i < MAX_PROCS; i++)
         if (procs[i].state == P_FREE) return i;
-    for (int i = 0; i < MAX_PROCS; i++)                   /* nem lekerdezett zombi ujrahasznositasa */
-        if (procs[i].state == P_ZOMBIE) return i;
+    /* P_ZOMBIE slotot NEM adunk ki ujra itt: a zombit a proc_wait() szabaditja fel,
+       igy a kilepesi kod (p->ex) nem veszhet el, es nem irhatja fel egy uj folyamat. */
     return -1;
 }
 
@@ -239,6 +239,7 @@ void proc_exit_current(int code, int reason) {
     as_destroy(&p->as);                                   /* a kernelre kapcsol, majd felszabadit mindent */
     if (fg_pid == p->pid) fg_pid = 0;
     p->state = P_ZOMBIE;
+    task_mark_dead_current();                             /* mar nem utemezheto, owner = 0 */
     task_wake(&p->exit_wq);
     irq_unlock(fl);
     task_exit();                                          /* a kernel verem a reap()-nel szabadul fel */
@@ -286,6 +287,7 @@ int proc_wait(u32 pid, struct proc_exit *out) {
         if (!p) { irq_unlock(fl); return -E_INVAL; }
         if (p->state == P_ZOMBIE) {
             if (out) *out = p->ex;
+            p->pid = 0;
             p->state = P_FREE;
             irq_unlock(fl);
             return 0;

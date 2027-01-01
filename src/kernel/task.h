@@ -18,13 +18,14 @@ int  task_poke(u32 pid);               /* alvo/varakozo feladat felebresztese */
 int  task_yield(void);
 void task_preempt(void);
 void task_sleep_ms(u32 ms);
+void task_mark_dead_current(void);     /* irq_lock alatt: a jelenlegi taszk azonnal T_DEAD, owner = 0 */
 void task_exit(void) __attribute__((noreturn));
 int  task_kill(u32 pid);
 void task_dump(void);
 void task_info(u32 pid);
 void task_wait(struct waitq *q);
 int  task_wake(struct waitq *q);
-void task_preempt_disable(void);      /* megszakitas + preemptcio tiltasa kritikus szakaszhoz */
+void task_preempt_disable(void);      /* preemptcio tiltasa; megszakitasokat NEM tilt (hasznald irq_lock()-tal) */
 void task_preempt_enable(void);
 void task_set_preempt(int on);
 int  task_get_preempt(void);
