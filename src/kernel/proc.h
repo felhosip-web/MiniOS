@@ -20,6 +20,7 @@ struct proc_exit { int code; int reason; u32 vec, eip, addr; };
 
 struct process {
     u8   state;
+    u8   detached;                         /* 1 = senki nem varja be (hatter): kilepeskor automatikusan felszabadul */
     u32  pid;                              /* = a feladat (task) PID-je */
     char name[16];
     struct aspace as;                      /* sajat virtualis cimter */

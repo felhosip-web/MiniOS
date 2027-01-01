@@ -185,6 +185,7 @@ int proc_spawn_image(const char *name, const u8 *img, u32 size, int argc, char *
     p->fd[1].kind = FD_CONSOLE_OUT;
     p->fd[2].kind = FD_CONSOLE_OUT;
     p->exit_wq.nev = "kilepes";
+    p->detached = fg ? 0 : 1;
 
     fl = irq_lock();
     p->state = P_RUNNING;
@@ -238,9 +239,14 @@ void proc_exit_current(int code, int reason) {
     p->ex.reason = reason;
     as_destroy(&p->as);                                   /* a kernelre kapcsol, majd felszabadit mindent */
     if (fg_pid == p->pid) fg_pid = 0;
-    p->state = P_ZOMBIE;
+    if (p->detached) {
+        p->pid = 0;
+        p->state = P_FREE;                                /* hatterfolyamat: nincs, aki bevárja */
+    } else {
+        p->state = P_ZOMBIE;
+        task_wake(&p->exit_wq);
+    }
     task_mark_dead_current();                             /* mar nem utemezheto, owner = 0 */
-    task_wake(&p->exit_wq);
     irq_unlock(fl);
     task_exit();                                          /* a kernel verem a reap()-nel szabadul fel */
 }
@@ -284,7 +290,7 @@ int proc_wait(u32 pid, struct proc_exit *out) {
         for (int i = 0; i < MAX_PROCS; i++)
             if ((procs[i].state == P_RUNNING || procs[i].state == P_ZOMBIE) && procs[i].pid == pid)
                 p = &procs[i];
-        if (!p) { irq_unlock(fl); return -E_INVAL; }
+        if (!p || (p->state == P_RUNNING && p->detached)) { irq_unlock(fl); return -E_INVAL; }
         if (p->state == P_ZOMBIE) {
             if (out) *out = p->ex;
             p->pid = 0;
@@ -306,7 +312,7 @@ void proc_dump(void) {
         n++;
         if (p->state == P_RUNNING) {
             kprintf("  %-4u %-12s %-9s %-6u%s\n", p->pid, p->name, "fut", p->as.pages,
-                    p->pid == fg_pid ? "  (elopter)" : "");
+                    p->pid == fg_pid ? "  (elopter)" : (p->detached ? "  (hatter)" : ""));
         } else {
             kprintf("  %-4u %-12s %-9s %-6u kod %d", p->pid, p->name, "zombi", p->as.pages, p->ex.code);
             if (p->ex.reason == EXIT_FAULT)
